@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-import { SHOW_ENVIRONMENT_OPTIONS } from "../settings/connections-pane";
+import { SHOW_ENVIRONMENT_OPTIONS } from "../lib/ui-visibility";
 
 async function openApp() {
 	const app = await open("./settings-dialog-fixture.tsx", {

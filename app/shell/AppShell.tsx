@@ -481,8 +481,11 @@ export function AppShell(props: AppShellProps) {
 			shownGitProjectId() ||
 			shownFile()
 				? null
-				: store.newChatFocus(),
-		handled: () => store.clearNewChatFocus(),
+				: (store.newChatFocus() ?? store.sessionSwitchFocus()),
+		handled: () => {
+			store.clearNewChatFocus();
+			store.clearSessionSwitchFocus();
+		},
 	};
 	const openAddProject = (connectionId: string | null) => {
 		addProjectConnection.set(connectionId ?? project()?.connection.id ?? null);

@@ -38,6 +38,7 @@ import type {
 	ChatTranscriptStore,
 	ChatTranscriptTarget,
 } from "./chat-transcript-store";
+import { openChatTarget } from "./open-chat";
 
 export type AppStoreBootstrap = HostBootstrap;
 
@@ -103,6 +104,10 @@ export class AppStore {
 			? chatSessionKey(open.projectId, open.sessionId)
 			: null;
 	});
+
+	private readonly pendingSessionFocus = signal<string | null>(null);
+	/** A one-shot focus request for the saved session the user just opened. */
+	readonly sessionSwitchFocus = computed(() => this.pendingSessionFocus());
 
 	/** Whether the window shows this Host; only a shown Host's open chat is marked read. */
 	isShown: () => boolean = () => true;
@@ -351,6 +356,10 @@ export class AppStore {
 		this.pendingNewChatFocus.set(null);
 	}
 
+	clearSessionSwitchFocus() {
+		this.pendingSessionFocus.set(null);
+	}
+
 	private async selectNewChat(
 		projectId: string,
 		{
@@ -542,6 +551,8 @@ export class AppStore {
 		const opened = this.current().navigation.session;
 		if (opened?.projectId === projectId && opened.sessionPath === path) {
 			this.acknowledgeOpenSession();
+			const target = openChatTarget(this.current());
+			if (target) this.pendingSessionFocus.set(target.sessionKey);
 		}
 	}
 
