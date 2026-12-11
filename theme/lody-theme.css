@@ -168,9 +168,9 @@
 		--pilo-select-checked-background: transparent;
 		--pilo-select-checked-foreground: currentColor;
 		--pilo-command-touch-height: 0px;
-		--pilo-sidebar-margin: 0.5rem 0.25rem 0.5rem 0.5rem;
-		--pilo-sidebar-height: calc(100% - 1rem);
-		--pilo-sidebar-width: calc(100% - 12px);
+		--pilo-sidebar-margin: 0.125rem 0.25rem 0.125rem 0.125rem;
+		--pilo-sidebar-height: calc(100% - 0.25rem);
+		--pilo-sidebar-width: calc(100% - 6px);
 		--pilo-sidebar-border-width: 1px;
 		--pilo-sidebar-border-color: hsl(var(--sidebar-border) / 0.8);
 		--pilo-sidebar-radius: var(--pilo-radius-xl);
