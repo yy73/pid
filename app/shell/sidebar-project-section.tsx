@@ -196,7 +196,13 @@ export function ProjectSection(props: {
 						}
 						onPressDown={closeDetails}
 						onPress={() => {
-							if (background || (!refreshing() && !dragging())) selectProject();
+							// The whole row toggles, as in the WebUI; a background
+							// connection's row still activates its project.
+							if (background) {
+								selectProject();
+								return;
+							}
+							if (!refreshing() && !dragging()) toggle();
 						}}
 					>
 						<Button

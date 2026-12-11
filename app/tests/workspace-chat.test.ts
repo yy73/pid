@@ -33,8 +33,9 @@ test("the workspace shows the open session's messages, and the project's page wi
 	}
 	expect(app.shows("id:workspace-title")).toBe(false);
 
-	// Selecting the project leaves the session for its new-chat draft.
-	await app.press("id:ws:pilo:select");
+	// The row's new-session action chooses the project, leaving the session
+	// for its new-chat draft.
+	await app.press("id:ws:pilo:new-chat");
 	await app.waitFor("id:workspace >> id:chat-empty >> id:workspace-title");
 	expect(app.shows("id:chat-messages")).toBe(false);
 });

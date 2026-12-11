@@ -53,9 +53,12 @@ test("projects are listed by connection, the local one first, and start collapse
 
 test("expanding a project lists its running session, then its five latest", async () => {
 	const app = await openSidebar();
-	await app.waitFor("id:ws:pilo:toggle");
-	await app.press("id:ws:pilo:toggle");
+	await app.waitFor("id:ws:pilo:select");
+	// The whole row toggles its project, and does not choose it.
+	await app.press("id:ws:pilo:select");
 	await app.waitFor("id:session:s1");
+	expect(rowColor(app, "id:ws:pilo:select")).toBeUndefined();
+	expect(rowColor(app, "id:ws:api:select")).toBe(SELECTED);
 	const texts = app.texts();
 	expect(texts.slice(texts.indexOf("pilo"), texts.indexOf("notes"))).toEqual([
 		"pilo",
@@ -88,17 +91,17 @@ test("expanding a project lists its running session, then its five latest", asyn
 	await becomes(app, () => collapsedSections(app), { "ws:pilo": true });
 });
 
-test("pressing a project or a session opens it and shows it selected", async () => {
+test("a project's new-session action or a session opens it and shows it selected", async () => {
 	const app = await openSidebar({
 		"pilo.collapsedSections@local": JSON.stringify({ "ws:pilo": false }),
 	});
 	// A project stored as expanded reads its sessions at launch.
 	await app.waitFor("id:session:s7");
 
-	await app.press("id:ws:pilo:select");
+	await app.press("id:ws:pilo:new-chat");
 	await becomes(app, () => rowColor(app, "id:ws:pilo:select"), SELECTED);
 	expect(rowColor(app, "id:ws:api:select")).toBeUndefined();
-	// Choosing a project opens its new-chat draft.
+	// The row's new-session action chooses the project and opens its draft.
 	expect(
 		app.shows("id:workspace >> text:What would you like to work on today?"),
 	).toBe(true);
