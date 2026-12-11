@@ -26,6 +26,7 @@ import type {
 	HostEntryStatus,
 	HostRegistry,
 } from "../hosts/host-registry";
+import { SHOW_ENVIRONMENT_OPTIONS } from "../lib/ui-visibility";
 import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { connectionLabel } from "../shell/connection-label";
 import type { AppState } from "../state/app-state";
@@ -539,6 +540,8 @@ export function ConnectionsPane(props: ConnectionsPaneProps) {
 	};
 
 	const addConnectionMenu = () => {
+		// shortcut: 环境选择只保留 Local——WSL / SSH / 远程 Pilo 添加入口整体隐藏。
+		if (!SHOW_ENVIRONMENT_OPTIONS) return null;
 		if (!editable && !remoteHostPairing) return null;
 		const showWsl = editable && supportsWsl();
 		if (!showWsl && (!editable || !remoteHostPairing)) {

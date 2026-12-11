@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
+import { SHOW_ENVIRONMENT_OPTIONS } from "../settings/connections-pane";
+
 async function openPane(platform: "macos" | "windows" = "macos") {
 	const app = await open("./connections-pane-fixture.tsx", {
 		platform,
@@ -25,7 +27,7 @@ test("local, WSL and SSH rows render with their details", async () => {
 	expect(app.shows("text:deploy@prod.example.com:2222")).toBe(true);
 	expect(app.shows("text:via ops@jump.example.com:22")).toBe(true);
 	expect(app.shows("text:vault-alias")).toBe(true);
-	expect(app.shows("id:settings-conn-add")).toBe(true);
+	expect(app.shows("id:settings-conn-add")).toBe(SHOW_ENVIRONMENT_OPTIONS);
 });
 
 test("testing a connection reports connection health", async () => {
@@ -46,6 +48,7 @@ test("the home toggle stays interactive", async () => {
 });
 
 test("the add button opens the SSH editor directly on macOS and adds an SSH connection", async () => {
+	if (!SHOW_ENVIRONMENT_OPTIONS) return;
 	const app = await openPane();
 	await app.press("id:settings-conn-add");
 	await app.waitFor("id:settings-ssh-name");
@@ -62,6 +65,7 @@ test("the add button opens the SSH editor directly on macOS and adds an SSH conn
 });
 
 test("a password SSH connection requires the password", async () => {
+	if (!SHOW_ENVIRONMENT_OPTIONS) return;
 	const app = await openPane();
 	await app.press("id:settings-conn-add");
 	await app.waitFor("id:settings-ssh-name");
@@ -75,6 +79,7 @@ test("a password SSH connection requires the password", async () => {
 });
 
 test("the SSH editor updates controlled mode, Pi runtime and local resources toggles in both directions", async () => {
+	if (!SHOW_ENVIRONMENT_OPTIONS) return;
 	const app = await openPane();
 	await app.press("id:settings-conn-add");
 	await app.waitFor("id:settings-ssh-mode");
@@ -179,6 +184,7 @@ test("removing a connection asks for confirmation", async () => {
 });
 
 test("on Windows the add menu offers the WSL picker", async () => {
+	if (!SHOW_ENVIRONMENT_OPTIONS) return;
 	const app = await openPane("windows");
 	await app.press("id:settings-conn-add");
 	/* Only the headless engine can pose as Windows; on a real target the

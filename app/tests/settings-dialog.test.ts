@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
+import { SHOW_ENVIRONMENT_OPTIONS } from "../settings/connections-pane";
+
 async function openApp() {
 	const app = await open("./settings-dialog-fixture.tsx", {
 		platform: "macos",
@@ -115,7 +117,7 @@ test("the nav moves between panes", async () => {
 	await app.press("id:settings-nav-connections");
 	await app.waitFor("id:settings-conn-test-ssh:prod");
 	expect(app.shows("id:settings-conn-test-local")).toBe(true);
-	expect(app.shows("id:settings-conn-add")).toBe(true);
+	expect(app.shows("id:settings-conn-add")).toBe(SHOW_ENVIRONMENT_OPTIONS);
 	await app.press("id:settings-nav-preferences");
 	await app.waitFor("text:Launch at login");
 	await app.press("id:settings-nav-about");

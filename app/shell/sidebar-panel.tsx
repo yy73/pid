@@ -30,6 +30,7 @@ import type { DesktopUpdate } from "./desktop-update";
 import { displayFontFamily } from "./appearance";
 import type { ArchiveView } from "./archived-sessions";
 import { t } from "../state/i18n";
+import { SHOW_REMOTE_ACCESS } from "../lib/ui-visibility";
 import { PiLogo } from "../ui/pi-logo";
 import { Sidebar, type SidebarProps } from "./Sidebar";
 import type { SidebarLayout } from "./sidebar-layout";
@@ -474,7 +475,9 @@ export function SidebarPanel(props: SidebarPanelProps) {
 							) : null
 						}
 						<View class="ml-auto flex-row items-center gap-1">
-							{props.remote ? <RemoteButton {...props.remote} /> : null}
+							{SHOW_REMOTE_ACCESS && props.remote ? (
+								<RemoteButton {...props.remote} />
+							) : null}
 							{props.onTheme ? (
 								<ThemeCycleButton theme={props.theme} onTheme={props.onTheme} />
 							) : null}
