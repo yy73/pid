@@ -1,4 +1,8 @@
-import type { PiModel, PiThinkingLevel } from "@shared/api/pi-runtime-types";
+import {
+	PI_THINKING_LEVELS,
+	type PiModel,
+	type PiThinkingLevel,
+} from "@shared/api/pi-runtime-types";
 import type {
 	ProjectModelScope,
 	ProjectScopedModel,
@@ -245,10 +249,24 @@ export function getNextPiModel(
 /** The input is already the effective Scope; never fall back to all models. */
 export const getNextPiScopeModel = getNextPiModel;
 
+/**
+ * A model's thinking levels: Pi's catalog profile when it has one, else the
+ * levels its `thinkingLevelMap` implies, as Pi itself derives them. The
+ * model a session reports has only the map, not the catalog profile.
+ */
 export function getPiModelThinkingLevels(
 	model: PiModel | null | undefined,
 ): readonly PiThinkingLevel[] {
-	return model?.thinkingLevels ?? [];
+	if (!model) return [];
+	if (model.thinkingLevels) return model.thinkingLevels;
+	const map = model.thinkingLevelMap;
+	if (!map) return [];
+	if (!model.reasoning) return ["off"];
+	return PI_THINKING_LEVELS.filter((level) => {
+		const mapped = map[level];
+		if (mapped === null) return false;
+		return level === "xhigh" || level === "max" ? mapped !== undefined : true;
+	});
 }
 
 export function getPiQuickCycleThinkingLevel(

@@ -101,6 +101,8 @@ export type PiModel = {
 	defaultThinkingLevel?: PiThinkingLevel;
 	/** Thinking levels Pi reports as available after this model is selected. */
 	thinkingLevels?: PiThinkingLevel[];
+	/** Pi's mapping of thinking levels to provider efforts; null marks an unsupported level. */
+	thinkingLevelMap?: Partial<Record<PiThinkingLevel, string | null>>;
 	/** Pi scoped-model cycle order. null means scope was resolved and this model is outside it. */
 	scopeOrder?: number | null;
 	/** Thinking level Pi applies when this model is selected through the scoped-model cycle. */

@@ -227,3 +227,46 @@ test("thinking levels expose only the selected model profile", () => {
 	]);
 	assert.deepEqual(getPiModelThinkingLevels(model("unknown")), []);
 });
+
+test("thinking levels fall back to a session model's thinkingLevelMap", () => {
+	// A routed session model has the Pi map but no catalog profile.
+	const routed = model("auto/routed", {
+		thinkingLevelMap: {
+			off: null,
+			minimal: null,
+			low: "low",
+			medium: null,
+			high: "high",
+			xhigh: null,
+			max: "max",
+		},
+	});
+	assert.deepEqual(getPiModelThinkingLevels(routed), ["low", "high", "max"]);
+
+	// xhigh and max stay out unless the map names them.
+	assert.deepEqual(
+		getPiModelThinkingLevels(
+			model("mapped", { thinkingLevelMap: { low: "low" } }),
+		),
+		["off", "minimal", "low", "medium", "high"],
+	);
+
+	// A model without reasoning offers only off when its map is known.
+	assert.deepEqual(
+		getPiModelThinkingLevels(
+			model("plain", { reasoning: false, thinkingLevelMap: { off: null } }),
+		),
+		["off"],
+	);
+
+	// A catalog profile stays authoritative over the map.
+	assert.deepEqual(
+		getPiModelThinkingLevels(
+			model("profiled", {
+				thinkingLevels: ["high"],
+				thinkingLevelMap: { low: "low", high: "high" },
+			}),
+		),
+		["high"],
+	);
+});
