@@ -54,6 +54,17 @@ test("the run config menu picks a model and a thinking level", async () => {
 	await app.waitFor("id:chat-composer >> text:Sonnet 4.5");
 });
 
+test("the model panel moves with the arrows and chooses with Return", async () => {
+	const app = await openApp();
+	await app.press("id:run-config-trigger");
+	await app.hover("text:Model");
+	await app.waitFor("id:run-config-model-search");
+	// The search field keeps the typing; the keys move the model rows.
+	await app.keyboard.press("arrowdown");
+	await app.keyboard.press("enter");
+	await app.waitFor("id:chat-composer >> text:Sonnet 4.5");
+});
+
 test("the quick open menu fits its items without spurious scrolling", async () => {
 	const app = await openApp();
 	await app.press("id:project-open-choose");

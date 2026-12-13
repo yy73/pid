@@ -1,6 +1,8 @@
 import {
+	cleanup,
 	computed,
 	effect,
+	keymap,
 	Scroll,
 	signal,
 	split,
@@ -8,6 +10,7 @@ import {
 	token,
 	untracked,
 	View,
+	type ViewRef,
 } from "nsh";
 
 import type { PiModel } from "@shared/api/pi-runtime-types";
@@ -68,11 +71,21 @@ function identity(provider: string, id: string) {
 	return JSON.stringify([provider, id]);
 }
 
-function ModelMenuItem(props: MenuItemProps & { containerClass?: string }) {
-	const [local, rest] = split(props, ["class", "containerClass"]);
+function ModelMenuItem(
+	props: MenuItemProps & {
+		containerClass?: string;
+		containerRef?: (node: ViewRef | null) => void;
+	},
+) {
+	const [local, rest] = split(props, [
+		"class",
+		"containerClass",
+		"containerRef",
+	]);
 	return (
 		// Let the wrapper take pointer events so hovering a clipped row cannot focus and reveal it.
 		<View
+			ref={local.containerRef}
 			class={classNames("group", local.containerClass)}
 			style={{ pointerEvents: "box-only" }}
 			focusable={false}
@@ -109,6 +122,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 	const view = signal<"scope" | "all">("scope");
 	const draft = signal<ProjectScopeDraft | null>(null);
 	const saveError = signal<string | null>(null);
+	/** The row the keys are on: the search field keeps the typing, the arrows
+	 * move this; 0 is the first row of the list in view. */
+	const active = signal(0);
+	const rowRefs: (ViewRef | null)[] = [];
 
 	const editing = computed(() => draft() !== null);
 	const search = () => query().trim().toLowerCase();
@@ -152,6 +169,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		try {
 			await props.onSaveScope(models);
 			draft.set(null);
+			active.set(0);
 		} catch (error) {
 			saveError.set(error instanceof Error ? error.message : String(error));
 		}
@@ -174,6 +192,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 			initialInherited: scope.models === null,
 		});
 		saveError.set(null);
+		active.set(0);
 	};
 	const stageRestorePiDefault = () => {
 		const current = draft();
@@ -200,6 +219,58 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		if (current)
 			draft.set(addProjectScopeDraftModels(current, visibleModels()));
 	};
+
+	const listLength = () =>
+		editing()
+			? visibleModels().length + unavailable().length
+			: visibleModels().length;
+	const revealActive = () => {
+		const node = rowRefs[active()];
+		if (node) untracked(() => node.reveal({ vertical: "nearest" }));
+	};
+	const moveActive = (step: number) => {
+		const length = listLength();
+		if (length === 0) return;
+		const current = active();
+		active.set(
+			current < 0
+				? step > 0
+					? 0
+					: length - 1
+				: (current + step + length) % length,
+		);
+		revealActive();
+	};
+	const chooseActive = () => {
+		if (props.disabled()) return;
+		const index = active();
+		if (index < 0) return;
+		const models = visibleModels();
+		if (!editing()) {
+			const model = models[index];
+			if (model) props.onSelect(model);
+			return;
+		}
+		const model = models[index];
+		if (model) {
+			toggle(model.provider, model.id);
+			return;
+		}
+		const entry = unavailable()[index - models.length];
+		if (entry) toggle(entry.provider, entry.modelId);
+	};
+	// The panel owns the arrows while it is open: the search field keeps the
+	// typing, and Return chooses the row the arrows moved to.
+	cleanup(
+		keymap.bind(
+			{
+				arrowdown: () => moveActive(1),
+				arrowup: () => moveActive(-1),
+				enter: chooseActive,
+			},
+			{ when: "always", repeat: true },
+		),
+	);
 
 	const refreshButton = () => (
 		<Button
@@ -234,7 +305,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					accessibilityLabel={t("chat.searchModels")}
 					size="sm"
 					class="pl-8"
-					onChange={(event) => query.set(event.value)}
+					onChange={(event) => {
+						query.set(event.value);
+						active.set(0);
+					}}
 				/>
 				<View class="pointer-events-none absolute inset-y-0 left-2.5 justify-center">
 					<Icon name="Search" size={14} color={token("muted-foreground")} />
@@ -270,14 +344,19 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		</View>
 	);
 
-	const modelRow = (model: PiModel) => {
+	const modelRow = (model: PiModel, index: number) => {
 		const selected = () => piModelsMatch(model, props.selected());
 		const isDefault = () =>
 			identity(model.provider, model.id) === defaultValue();
 		const showStar = view() === "scope" && props.onSaveScope !== undefined;
 		const name = model.name || model.id;
 		return (
-			<View class="group relative flex-row items-center">
+			<View
+				ref={(node) => {
+					rowRefs[index] = node;
+				}}
+				class="group relative flex-row items-center"
+			>
 				<ModelMenuItem
 					testID={`run-config-model:${model.provider}:${model.id}`}
 					role="menuitemradio"
@@ -285,7 +364,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					disabled={props.disabled()}
 					indicatorClass="hidden"
 					containerClass="min-w-0 flex-1"
-					class={showStar ? "pr-9" : undefined}
+					class={classNames(
+						showStar ? "pr-9" : undefined,
+						active() === index && "bg-hover! text-hover-foreground",
+					)}
 					accessibilityLabel={`${name} · ${model.provider} · ${model.id}${isDefault() ? ` · ${t("chat.scopeDefaultModel")}` : ""}${selected() ? ` · ${t("chat.currentModel")}` : ""}`}
 					onSelect={() => props.onSelect(model)}
 				>
@@ -330,11 +412,18 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 		modelId: string,
 		name: string,
 		available: boolean,
+		index: number,
 	) => {
 		const checked = () => projectScopeDraftHasModel(draft(), provider, modelId);
 		const detail = `${provider}${available ? "" : ` · ${t("chat.scopeUnavailable")}`}`;
 		return (
 			<ModelMenuItem
+				containerRef={(node) => {
+					rowRefs[index] = node;
+				}}
+				class={classNames(
+					active() === index && "bg-hover! text-hover-foreground",
+				)}
 				testID={`run-config-scope:${provider}:${modelId}`}
 				checked={checked()}
 				disabled={props.saving()}
@@ -377,7 +466,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 							class="h-7 min-w-0 flex-1 rounded-(--pilo-radius-sm) px-3 py-0"
 							style={tactileTransition("color")}
 							selected={view() === option}
-							onPress={() => view.set(option)}
+							onPress={() => {
+								view.set(option);
+								active.set(0);
+							}}
 						>
 							<Text
 								class={classNames(
@@ -507,13 +599,19 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 				scrollbar={{ vertical: scrollbarLook() }}
 			>
 				{() =>
-					visibleModels().map((model) =>
-						draftRow(model.provider, model.id, model.name, true),
+					visibleModels().map((model, index) =>
+						draftRow(model.provider, model.id, model.name, true, index),
 					)
 				}
 				{() =>
-					unavailable().map((entry) =>
-						draftRow(entry.provider, entry.modelId, entry.modelId, false),
+					unavailable().map((entry, index) =>
+						draftRow(
+							entry.provider,
+							entry.modelId,
+							entry.modelId,
+							false,
+							visibleModels().length + index,
+						),
 					)
 				}
 				{() =>
@@ -555,6 +653,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 						onPress={() => {
 							draft.set(null);
 							saveError.set(null);
+							active.set(0);
 						}}
 					>
 						<Text class="font-sans text-xs">{() => t("common.cancel")}</Text>
