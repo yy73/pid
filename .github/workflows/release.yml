@@ -13,6 +13,11 @@ on:
         description: Publish Nightly from main (leave off to only build artifacts)
         type: boolean
         default: false
+      platform:
+        description: Platform to package (all, or a single one)
+        type: choice
+        options: [all, macos, windows, linux]
+        default: all
 
 permissions:
   contents: read
@@ -38,6 +43,7 @@ jobs:
       release_tag: ${{ steps.version.outputs.release_tag }}
       nightly_version: ${{ steps.version.outputs.nightly_version }}
       nsh_manifest: ${{ steps.version.outputs.nsh_manifest }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
 
     steps:
       - name: Checkout
@@ -51,6 +57,27 @@ jobs:
           NIGHTLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly) }}
           NSH_UPDATE_PUBLIC_KEY: ${{ vars.NSH_UPDATE_PUBLIC_KEY }}
         run: python3 scripts/release-version.py prepare
+
+      - name: Choose the platforms to package
+        id: matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          platform='${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'all' }}'
+          windows='{"platform":"windows","runner":"windows-2022","arch":"x64","nsh_asset":"nsh-windows-x86_64.zip"}'
+          macos='{"platform":"macos","runner":"macos-15","arch":"arm64","nsh_asset":"nsh-macos-arm64.tar.gz"}'
+          linux='{"platform":"linux","runner":"ubuntu-24.04","arch":"x64","nsh_asset":"nsh-linux-x86_64.tar.gz"}'
+          case "$platform" in
+            all) include="$windows,$macos,$linux" ;;
+            windows) include="$windows" ;;
+            macos) include="$macos" ;;
+            linux) include="$linux" ;;
+            *)
+              echo "Unknown platform: $platform" >&2
+              exit 1
+              ;;
+          esac
+          echo "matrix={\"include\":[$include]}" >> "$GITHUB_OUTPUT"
 
       - name: Pin Nightly version for reruns
         if: steps.version.outputs.save_nightly_version == 'true'
@@ -140,20 +167,7 @@ jobs:
     needs: [preflight, runtimes, webui]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows
-            runner: windows-2022
-            arch: x64
-            nsh_asset: nsh-windows-x86_64.zip
-          - platform: macos
-            runner: macos-15
-            arch: arm64
-            nsh_asset: nsh-macos-arm64.tar.gz
-          - platform: linux
-            runner: ubuntu-24.04
-            arch: x64
-            nsh_asset: nsh-linux-x86_64.tar.gz
+      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
