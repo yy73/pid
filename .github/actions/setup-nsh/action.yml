@@ -26,7 +26,14 @@ runs:
           shasum -a 256 -c "$NSH_ASSET.sha256"
         fi
         case "$NSH_ASSET" in
-          *.zip) unzip -q "$NSH_ASSET" ;;
+          *.zip)
+            if command -v unzip >/dev/null; then
+              unzip -q "$NSH_ASSET"
+            else
+              powershell -NoProfile -Command \
+                "Expand-Archive -Path '$NSH_ASSET' -DestinationPath . -Force"
+            fi
+            ;;
           *.tar.gz) tar -xzf "$NSH_ASSET" ;;
         esac
         ./nsh/bin/nsh --version
