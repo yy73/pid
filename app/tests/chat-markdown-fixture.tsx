@@ -1,10 +1,11 @@
-import { mount, signal, Storage, Text, View } from "nsh";
+import { batch, mount, signal, Storage, Text, untracked, View } from "nsh";
 
 import { replayConversationEvents } from "@shared/chat/conversation-replay";
 import { AppToaster, AppToasts, AppToastStack } from "../ui/app-toasts";
 import { initializeI18n } from "../state/i18n";
 import { ChatMarkdown, type ChatMarkdownFileLink } from "../chat/chat-markdown";
 import { ChatMessageList } from "../chat/chat-message-list";
+import { ChatReadingFont, chatReadingFont } from "../chat/chat-reading-font";
 import type { ChatTranscriptState } from "../state/chat-transcript-store";
 import { context, turn } from "./chat-conversation-fixture";
 
@@ -65,6 +66,92 @@ function pngBytes(): Uint8Array {
 async function run() {
 	await initializeI18n();
 	const scenario = (await Storage.getItem("fixture.scenario")) ?? "reply";
+	if (scenario === "smooth") {
+		const text = signal("Start.");
+		const streaming = signal(true);
+		const textKey = signal("turn-1");
+		const flushKey = signal(0);
+		const layoutCount = signal(0);
+		const burst = `\n\n${"Smooth streaming delta segment. ".repeat(12)}\n\nSHARED_END\n\n`;
+		mount(() => (
+			<View class="flex-1 items-start gap-2 p-2">
+				<View class="flex-row gap-2">
+					<View
+						testID="burst"
+						onPress={() => text.set(`${text()}${burst}TAIL_END`)}
+					>
+						<Text>Burst</Text>
+					</View>
+					<View testID="settle" onPress={() => streaming.set(false)}>
+						<Text>Settle</Text>
+					</View>
+					<View
+						testID="recycle"
+						onPress={() =>
+							batch(() => {
+								textKey.set("turn-2");
+								// Reuse the visible prefix so only the key change forces a flush.
+								text.set(`Start.${burst}RECYCLED_END`);
+							})
+						}
+					>
+						<Text>Recycle</Text>
+					</View>
+					<View
+						testID="reveal"
+						onPress={() =>
+							batch(() => {
+								text.set(`${text()}${burst}REVEALED_END`);
+								flushKey.update((key) => key + 1);
+							})
+						}
+					>
+						<Text>Reveal</Text>
+					</View>
+					<Text testID="layout-count">{() => `layouts:${layoutCount()}`}</Text>
+				</View>
+				<View
+					class="w-[420px]"
+					onLayout={() => layoutCount.set(untracked(layoutCount) + 1)}
+				>
+					<ChatMarkdown
+						text={text}
+						textKey={textKey}
+						streaming={streaming}
+						flushKey={flushKey}
+					/>
+				</View>
+			</View>
+		));
+		return;
+	}
+	if (scenario === "math") {
+		const scale = signal<number | undefined>(undefined);
+		mount(() => (
+			<ChatReadingFont.Provider
+				value={() => chatReadingFont({ mathFontScale: scale() })}
+			>
+				<View class="items-start">
+					<View testID="inline-math">
+						<ChatMarkdown text={() => "Inline $\\frac{a}{b}$ formula."} />
+					</View>
+					<View testID="display-math">
+						<ChatMarkdown text={() => "$$\n\\frac{a}{b}\n$$"} />
+					</View>
+					<View testID="plain-markdown">
+						<ChatMarkdown text={() => "Plain text stays the same."} />
+					</View>
+					<View testID="smaller-formulas" onPress={() => scale.set(100)}>
+						<Text>Smaller formulas</Text>
+					</View>
+					<View testID="larger-formulas" onPress={() => scale.set(144)}>
+						<Text>Larger formulas</Text>
+					</View>
+				</View>
+			</ChatReadingFont.Provider>
+		));
+		return;
+	}
 	const events =
 		scenario === "streaming"
 			? turn(0, "Show me Markdown.", doc).slice(0, 3)

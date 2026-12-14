@@ -216,10 +216,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
 
       - name: Setup nsh
-        uses: ./.github/actions/setup-nsh
+        uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
-          asset: ${{ matrix.nsh_asset }}
 
       - name: Download server runtimes
         uses: actions/download-artifact@v8
@@ -501,7 +500,7 @@ jobs:
           done
 
       - name: Setup nsh manifest signer
-        uses: ./.github/actions/setup-nsh
+        uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
 

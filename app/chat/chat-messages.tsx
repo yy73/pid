@@ -2,6 +2,7 @@ import {
 	batch,
 	cleanup,
 	computed,
+	createAnimatedValue,
 	createMotion,
 	effect,
 	lifecycle,
@@ -19,8 +20,10 @@ import {
 	type ViewToken,
 } from "nsh";
 
+import { createChatDisclosureFollow } from "@shared/chat/chat-disclosure-follow";
 import {
 	CHAT_FOLLOW_BOTTOM_THRESHOLD_PX,
+	CHAT_TOP_FADE_DISTANCE_PX,
 	shouldShowChatScrollToLatest,
 } from "@shared/chat/chat-scroll-to-latest";
 import {
@@ -32,10 +35,14 @@ import type { ChatMessage } from "@shared/chat/conversation-types";
 import { t } from "../state/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
-import { MOTION, tactileTransition } from "../ui/motion";
+import { MOTION } from "../ui/motion";
 import { scrollbarLook, scrollbarTheme } from "../ui/scrollbar";
 import { Tooltip } from "../ui/tooltip";
-import { ChatDisclosureAction, type ChatExpansion } from "./chat-expansion";
+import {
+	ChatDisclosureAction,
+	type ChatDisclosureActionOptions,
+	type ChatExpansion,
+} from "./chat-expansion";
 import type { ConsumeChatMessageEntrance } from "./chat-message-motion";
 import { ChatMessageRow } from "./chat-message-row";
 import { ConversationOutlineRail } from "./conversation-outline-rail";
@@ -51,8 +58,6 @@ import { ConversationColumn } from "./conversation-column";
 // How close to its end the list still counts as at the end, in points.
 const followThreshold = CHAT_FOLLOW_BOTTOM_THRESHOLD_PX;
 const followEnd = { autoscrollToBottomThreshold: followThreshold };
-// How far the list is scrolled before its top edge fades, in points.
-const fadeAfter = 16;
 
 /**
  * A row is its message's place in the chat. The reducer names a reply anew
@@ -133,11 +138,22 @@ export interface ChatMessagesProps {
 export function ChatMessages(props: ChatMessagesProps) {
 	let list: ListRef | undefined;
 	const away = signal(false);
-	const scrolled = signal(false);
 	// A chat opened before comes back where it was read to: the row, from
 	// `initialScrollIndex`, and its offset, from the first viewable report.
 	const restore = props.restorePosition ?? null;
 	let restoring = restore !== null;
+	const scrollOffset = createAnimatedValue(
+		restore !== null
+			? restore.index > 0
+				? CHAT_TOP_FADE_DISTANCE_PX
+				: Math.max(0, restore.offset)
+			: 0,
+	);
+	const topFadeOpacity = scrollOffset.interpolate({
+		inputRange: [0, CHAT_TOP_FADE_DISTANCE_PX],
+		outputRange: [0, 1],
+		extrapolate: "clamp",
+	});
 	const updateOutline = createConversationOutline();
 	const updateSegmentedOutline = createSegmentedConversationOutline();
 	const liveMessages = props.liveMessages;
@@ -159,6 +175,13 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const firstVisibleIndex = signal(restore?.index ?? 0);
 	const atEnd = signal(restore === null);
 	const followPaused = signal(false);
+	const disclosureFollow = createChatDisclosureFollow();
+	let resumeFollowFrame: number | undefined;
+	const cancelResumeFollow = () => {
+		if (resumeFollowFrame === undefined) return;
+		cancelAnimationFrame(resumeFollowFrame);
+		resumeFollowFrame = undefined;
+	};
 	const followsEnd = () => !restoring && atEnd() && !followPaused();
 	let suspendedFollowing: boolean | undefined;
 	// Stable positional indices keep `List.each` identical while a reply streams
@@ -169,23 +192,66 @@ export function ChatMessages(props: ChatMessagesProps) {
 			: fallbackMessages().length,
 	);
 	const rows = computed(() => createRowIndexSource(rowCount()));
-	const disclose = (update: () => void) => {
-		// Let details grow below the trigger instead of following the new end.
+	const disclose = (
+		update: () => void,
+		options?: ChatDisclosureActionOptions,
+	) => {
+		const expanding = options?.expanding ?? true;
+		if (expanding) {
+			// Let details grow below the trigger instead of following the new end.
+			cancelResumeFollow();
+			disclosureFollow.onExpand(
+				untracked(followsEnd),
+				untracked(atEnd),
+				options?.key,
+			);
+			batch(() => {
+				followPaused.set(disclosureFollow.isPaused());
+				update();
+			});
+			keepPosition();
+			return;
+		}
 		batch(() => {
-			followPaused.set(true);
 			update();
 		});
+		const expansion = props.expansion;
+		const result = disclosureFollow.onCollapse(
+			options?.key,
+			expansion ? (key) => expansion.isChosenOpen(key) : undefined,
+		);
+		batch(() => {
+			followPaused.set(result.followPaused);
+			if (result.shouldCatchUpToEnd) {
+				atEnd.set(true);
+				away.set(false);
+			}
+		});
 		keepPosition();
+		if (result.shouldCatchUpToEnd) {
+			cancelResumeFollow();
+			resumeFollowFrame = requestAnimationFrame(() => {
+				resumeFollowFrame = undefined;
+				if (stopped || untracked(followPaused)) return;
+				list?.scrollToEnd({ animated: !reduceMotion() });
+			});
+		}
 	};
 	const activeOutline = computed(() =>
 		getOutlineIndexForVisibleRange(outline(), firstVisibleIndex(), atEnd()),
 	);
 	const follow = ({ offset, contentSize, size }: ScrollEvent) => {
 		if (suspendedFollowing !== undefined) return;
-		const isAtEnd =
-			contentSize.height - (offset.y + size.height) <= followThreshold;
+		const maxOffset = Math.max(0, contentSize.height - size.height);
+		const isAtEnd = maxOffset - offset.y <= followThreshold;
+		const scrollResult = disclosureFollow.onScroll({
+			offsetY: offset.y,
+			maxOffset,
+			isAtEnd,
+		});
+		if (scrollResult.cancelPendingResume) cancelResumeFollow();
 		atEnd.set(isAtEnd);
-		if (isAtEnd) followPaused.set(false);
+		followPaused.set(scrollResult.followPaused);
 		away.set(
 			shouldShowChatScrollToLatest(
 				{
@@ -196,7 +262,6 @@ export function ChatMessages(props: ChatMessagesProps) {
 				untracked(away),
 			),
 		);
-		scrolled.set(offset.y > fadeAfter);
 		keepPosition();
 	};
 	let measuring = false;
@@ -238,6 +303,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	cleanup(() => {
 		stopped = true;
+		cancelResumeFollow();
 	});
 	let visible: { start: number; end: number } | undefined;
 	const reportVisible = (info: {
@@ -269,6 +335,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 	const jumpToOutline = (index: number) => {
 		const entry = untracked(outline)[index];
 		if (!entry) return;
+		cancelResumeFollow();
+		disclosureFollow.onJumpAway();
 		list?.scrollToIndex({
 			index: entry.messageIndex,
 			viewPosition: 0,
@@ -277,6 +345,8 @@ export function ChatMessages(props: ChatMessagesProps) {
 	};
 	const jumpToLatest = (animated: boolean) => {
 		restoring = false;
+		cancelResumeFollow();
+		disclosureFollow.onJumpToLatest();
 		followPaused.set(false);
 		list?.scrollToEnd({ animated });
 	};
@@ -329,6 +399,7 @@ export function ChatMessages(props: ChatMessagesProps) {
 					smoothWheel
 					wheelLineHeight={platform.os === "windows" ? 20 : undefined}
 					scrollbar={scrollbarTheme({ vertical: scrollbarLook() })}
+					scrollValue={scrollOffset}
 					footer={props.footer}
 					onScroll={follow}
 					onScrollEnd={keepPosition}
@@ -367,11 +438,9 @@ export function ChatMessages(props: ChatMessagesProps) {
 					}}
 				</List>
 				<View
+					testID="chat-top-fade"
 					class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-linear-to-b from-background to-transparent"
-					style={[
-						tactileTransition("opacity"),
-						{ opacity: scrolled() ? 1 : 0 },
-					]}
+					style={{ opacity: topFadeOpacity }}
 				/>
 				{() =>
 					showOutline() ? (

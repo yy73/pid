@@ -40,6 +40,33 @@ test("a reply still coming renders the Markdown it has so far", async () => {
 	expect(app.shows("text:Below the image")).toBe(true);
 });
 
+test("formula scale changes inline and display math without changing prose", async () => {
+	const app = await openChat("math");
+	await app.waitFor("id:display-math");
+	const inlineWidth = () => app.layout("id:inline-math")?.width ?? 0;
+	const displayHeight = () => app.layout("id:display-math")?.height ?? 0;
+	const defaultInline = inlineWidth();
+	const defaultDisplay = displayHeight();
+	const plain = app.layout("id:plain-markdown");
+	// The headless runner has no native math feature; it shows TeX as text.
+	const typeset = !app.texts().some((text) => text.includes("\\frac"));
+
+	await app.press("id:smaller-formulas");
+	if (typeset) {
+		expect(inlineWidth()).toBeLessThan(defaultInline);
+		expect(displayHeight()).toBeLessThan(defaultDisplay);
+	}
+
+	await app.press("id:larger-formulas");
+	if (typeset) {
+		expect(inlineWidth()).toBeGreaterThan(defaultInline);
+		expect(displayHeight()).toBeGreaterThan(defaultDisplay);
+	}
+	expect(app.shows("id:inline-math >> label:\\frac{a}{b}")).toBe(true);
+	expect(app.layout("id:plain-markdown")?.height).toBe(plain?.height);
+	expect(app.layout("id:plain-markdown")?.width).toBe(plain?.width);
+});
+
 test("the default body also renders Markdown", async () => {
 	const app = await openChat("plain");
 	await app.waitFor("text:Reply heading");
@@ -277,4 +304,68 @@ test("incremental streaming parser handles blockquote/list ref defs, nested deta
 			),
 		);
 	}
+});
+
+function readLayoutCount(texts: readonly string[]): number {
+	const entry = texts.find((text) => text.startsWith("layouts:"));
+	return Number(entry?.slice("layouts:".length) ?? "0");
+}
+
+async function openSmoothChat(reducedMotion = false) {
+	const app = await open("./chat-markdown-fixture.tsx", {
+		...desktop,
+		reducedMotion,
+		storage: { "fixture.scenario": "smooth" },
+	});
+	await app.waitFor("text:Start.");
+	return app;
+}
+
+test("smooth streaming paces bursty deltas across layouts", async () => {
+	const app = await openSmoothChat();
+	const beforeBurst = readLayoutCount(app.texts());
+
+	await app.press("id:burst");
+	await app.waitFor("text:TAIL_END");
+	expect(readLayoutCount(app.texts()) - beforeBurst).toBeGreaterThan(2);
+});
+
+test("settling flushes a still-buffered streaming tail immediately", async () => {
+	const app = await openSmoothChat();
+	await app.press("id:burst");
+	expect(app.shows("text:TAIL_END")).toBe(false);
+
+	await app.press("id:settle");
+	expect(app.shows("text:TAIL_END")).toBe(true);
+});
+
+test("recycling a streaming row replaces a still-buffered tail", async () => {
+	const app = await openSmoothChat();
+	await app.press("id:burst");
+	expect(app.shows("text:SHARED_END")).toBe(false);
+
+	await app.press("id:recycle");
+	expect(app.shows("text:RECYCLED_END")).toBe(true);
+	await app.wait(50);
+	expect(app.shows("text:RECYCLED_END")).toBe(true);
+	expect(app.shows("text:TAIL_END")).toBe(false);
+});
+
+test("manual reveal flushes once without disabling smoothing for later deltas", async () => {
+	const app = await openSmoothChat();
+	await app.press("id:reveal");
+	expect(app.shows("text:REVEALED_END")).toBe(true);
+
+	await app.press("id:burst");
+	expect(app.shows("text:TAIL_END")).toBe(false);
+	await app.waitFor("text:TAIL_END");
+});
+
+test("smooth streaming bypasses buffering when reduced motion is enabled", async () => {
+	const app = await openSmoothChat(true);
+	const beforeBurst = readLayoutCount(app.texts());
+
+	await app.press("id:burst");
+	expect(app.shows("text:TAIL_END")).toBe(true);
+	expect(readLayoutCount(app.texts()) - beforeBurst).toBeLessThanOrEqual(2);
 });

@@ -1,10 +1,14 @@
 import {
+	cleanup,
 	computed,
+	effect,
 	Image,
 	openUrl,
+	reduceMotion,
 	signal,
 	Text,
 	token,
+	untracked,
 	View,
 	type Signal,
 } from "nsh";
@@ -14,6 +18,7 @@ import type {
 	TextViewDocument,
 	TextViewImage,
 	TextViewLinkPressEvent,
+	TextViewMath,
 	TextViewStyles,
 } from "nsh/base";
 
@@ -29,7 +34,9 @@ import {
 	resolveChatImageMimeType,
 } from "@shared/chat/chat-submission";
 import { fileBasename } from "@shared/chat/chat-tool-result";
+import { DEFAULT_MATH_FONT_SCALE } from "@shared/font-settings";
 import { createStreamingMarkdownParser } from "@shared/chat/streaming-markdown-parser";
+import { createStreamingTextBuffer } from "@shared/chat/streaming-text-buffer";
 import type { WorkspaceLineRange } from "@shared/project-workspace";
 
 import { AppToaster } from "../ui/app-toasts";
@@ -50,6 +57,8 @@ export interface ChatMarkdownProps {
 	textKey?: () => string;
 	/** Whether the text is currently streaming in. */
 	streaming?: () => boolean;
+	/** Changing this key shows the current text immediately, e.g. on manual reveal. */
+	flushKey?: () => number;
 	/**
 	 * The project the chat belongs to: project-relative file links and
 	 * images resolve against its path; without it they render but cannot
@@ -127,6 +136,47 @@ function markdownStyles(
 
 const INLINE_CODE_CLASS =
 	"font-mono px-1.5 py-0.5 rounded-(--pilo-radius-sm) bg-foreground/[0.06] dark:bg-foreground/[0.09]";
+
+const MATH_SIZE_COMMANDS: Record<number, string> = {
+	100: "",
+	[DEFAULT_MATH_FONT_SCALE]: "\\large",
+	144: "\\Large",
+	173: "\\LARGE",
+};
+
+function ChatMarkdownMath(props: {
+	formula: TextViewMath;
+	scale: () => number;
+	textClass?: string;
+}) {
+	const document = computed<TextViewDocument>(() => {
+		const { tex, display } = props.formula;
+		const command =
+			MATH_SIZE_COMMANDS[props.scale()] ??
+			MATH_SIZE_COMMANDS[DEFAULT_MATH_FONT_SCALE];
+		// nsh 0.9 typesets at fixed sizes regardless of the TextView part style.
+		const math = {
+			type: "math" as const,
+			tex: command ? `${command} ${tex}` : tex,
+		};
+		return {
+			blocks: [display ? math : { type: "paragraph", content: [math] }],
+		};
+	});
+	return (
+		<View
+			class={props.formula.display ? "min-w-0" : "flex-none"}
+			accessibilityLabel={props.formula.tex}
+			copyText={props.formula.display ? undefined : `$${props.formula.tex}$`}
+		>
+			<TextView
+				class={props.textClass}
+				document={document()}
+				selectable={props.formula.display}
+			/>
+		</View>
+	);
+}
 
 type ProjectImageState =
 	| { type: "loading" }
@@ -218,6 +268,53 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 	);
 	const textKey = computed(() => props.textKey?.());
 	const isStreaming = computed(() => props.streaming?.() ?? false);
+	const smoothBuffer = createStreamingTextBuffer();
+	const displayedText = signal(
+		smoothBuffer.sync({
+			text: untracked(props.text),
+			streaming: untracked(isStreaming),
+			key: untracked(textKey),
+			enabled: !untracked(reduceMotion),
+		}).text,
+	);
+	let smoothFrame: number | undefined;
+	let disposed = false;
+	const cancelSmoothFrame = () => {
+		if (smoothFrame === undefined) return;
+		cancelAnimationFrame(smoothFrame);
+		smoothFrame = undefined;
+	};
+	const scheduleSmoothFrame = () => {
+		if (disposed || smoothFrame !== undefined) return;
+		smoothFrame = requestAnimationFrame((now) => {
+			smoothFrame = undefined;
+			if (disposed) return;
+			const next = smoothBuffer.step(now);
+			displayedText.set(next.text);
+			if (next.pending) scheduleSmoothFrame();
+		});
+	};
+	let lastFlushKey = untracked(() => props.flushKey?.());
+	effect(() => {
+		const flushKey = props.flushKey?.();
+		const next = smoothBuffer.sync({
+			text: props.text(),
+			streaming: isStreaming(),
+			key: textKey(),
+			enabled: !reduceMotion() && flushKey === lastFlushKey,
+		});
+		lastFlushKey = flushKey;
+		displayedText.set(next.text);
+		if (next.pending) {
+			scheduleSmoothFrame();
+		} else {
+			cancelSmoothFrame();
+		}
+	});
+	cleanup(() => {
+		disposed = true;
+		cancelSmoothFrame();
+	});
 	const activeProject = computed(
 		() => props.project?.() ?? media.project?.() ?? null,
 	);
@@ -231,7 +328,7 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 		});
 	const document = computed<TextViewDocument>(() =>
 		parseStreamingDocument({
-			text: props.text(),
+			text: displayedText(),
 			streaming: isStreaming(),
 			key: textKey(),
 			annotate: Boolean(fileLinkHandler()),
@@ -416,6 +513,13 @@ export function ChatMarkdown(props: ChatMarkdownProps) {
 			onImagePress={(event) => pressImage(event.image)}
 			onCodeBlockAction={handleCodeBlockAction}
 			renderImage={renderImage}
+			renderMath={(formula) => (
+				<ChatMarkdownMath
+					formula={formula}
+					scale={() => readingFont().mathFontScale}
+					textClass={props.class}
+				/>
+			)}
 		/>
 	);
 }
