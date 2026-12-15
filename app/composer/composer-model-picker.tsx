@@ -10,6 +10,7 @@ import {
 	token,
 	untracked,
 	View,
+	type InputRef,
 	type ViewRef,
 } from "nsh";
 
@@ -95,6 +96,7 @@ function ModelMenuItem(
 		>
 			<MenuItem
 				{...rest}
+				focusable={false}
 				closeOnSelect={false}
 				focusStyle={{
 					...insetFocusOutline(token("ring")),
@@ -126,6 +128,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 	 * move this; 0 is the first row of the list in view. */
 	const active = signal(0);
 	const rowRefs: (ViewRef | null)[] = [];
+	let searchRef: InputRef | undefined;
 
 	const editing = computed(() => draft() !== null);
 	const search = () => query().trim().toLowerCase();
@@ -277,6 +280,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 			testID="run-config-refresh"
 			variant="ghost"
 			size="icon"
+			focusable={false}
 			class="size-8 shrink-0 rounded-lg"
 			disabled={props.saving() || !props.onRefresh}
 			accessibilityLabel={t("chat.refreshModels")}
@@ -296,7 +300,11 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 
 	const searchField = () => (
 		<View class="px-1 pb-2">
-			<View class="relative justify-center">
+			<View
+				class="relative justify-center"
+				focusable={false}
+				onPress={() => searchRef?.focus()}
+			>
 				<Input
 					testID="run-config-model-search"
 					autoFocus
@@ -308,6 +316,9 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					onChange={(event) => {
 						query.set(event.value);
 						active.set(0);
+					}}
+					ref={(ref) => {
+						searchRef = ref ?? undefined;
 					}}
 				/>
 				<View class="pointer-events-none absolute inset-y-0 left-2.5 justify-center">
@@ -382,6 +393,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 						testID={`run-config-default:${model.provider}:${model.id}`}
 						variant="ghost"
 						size="icon"
+						focusable={false}
 						class={classNames(
 							"absolute right-1 size-7",
 							!isDefault() &&
@@ -463,6 +475,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					{(["scope", "all"] as const).map((option) => (
 						<Tab
 							testID={`run-config-view:${option}`}
+							focusable={false}
 							class="h-7 min-w-0 flex-1 rounded-(--pilo-radius-sm) px-3 py-0"
 							style={tactileTransition("color")}
 							selected={view() === option}
@@ -531,6 +544,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 								testID="run-config-edit-scope"
 								variant="ghost"
 								size="sm"
+								focusable={false}
 								disabled={!scopeReady() || busy()}
 								onPress={startEditing}
 							>
@@ -568,6 +582,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 				<Button
 					variant="ghost"
 					size="sm"
+					focusable={false}
 					disabled={props.saving()}
 					onPress={selectSearchResults}
 				>
@@ -578,6 +593,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 				<Button
 					variant="ghost"
 					size="sm"
+					focusable={false}
 					disabled={props.saving()}
 					onPress={() => {
 						const current = draft();
@@ -637,6 +653,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					<Button
 						variant="ghost"
 						size="sm"
+						focusable={false}
 						disabled={props.saving() || Boolean(draft()?.inheritPi)}
 						onPress={stageRestorePiDefault}
 					>
@@ -649,6 +666,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					<Button
 						variant="outline"
 						size="sm"
+						focusable={false}
 						disabled={props.saving()}
 						onPress={() => {
 							draft.set(null);
@@ -661,6 +679,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 					<Button
 						testID="run-config-apply-scope"
 						size="sm"
+						focusable={false}
 						disabled={props.saving() || !dirty()}
 						onPress={() => {
 							const current = draft();
