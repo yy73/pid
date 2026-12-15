@@ -102,11 +102,7 @@ export function SidebarSessionRow({
 		"pointer-events-none inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-foreground-muted transition-[opacity,background-color,color] duration-[var(--dur-1)] group-hover:pointer-events-auto hover:bg-sidebar-foreground/15 hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring";
 
 	const menuContent = (
-		<DropdownMenuContent
-			sideOffset={4}
-			align={isDesktop ? "start" : "end"}
-			className="w-44"
-		>
+		<DropdownMenuContent sideOffset={4} align="end" className="w-44">
 			<DropdownMenuItem
 				onSelect={() => {
 					if (!isDesktop) onCloseMobile();
@@ -334,51 +330,22 @@ export function SidebarSessionRow({
 					</button>
 				</div>
 			) : showDesktopHoverActions ? (
-				<>
-					<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-						<DropdownMenuTrigger asChild>
-							<button
-								type="button"
-								aria-label={t("sidebar.moreActions")}
-								className={`absolute left-1 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-sidebar-foreground-muted transition-[opacity,background-color,color] duration-[var(--dur-1)] hover:bg-sidebar-foreground/15 hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${desktopOverlayTopClass} ${
-									menuOpen
-										? "pointer-events-auto bg-sidebar-foreground/15 text-sidebar-foreground opacity-100"
-										: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
-								}`}
-							>
-								<MoreHorizontal className="size-3.5" />
-							</button>
-						</DropdownMenuTrigger>
-						{menuContent}
-					</DropdownMenu>
-
-					<button
-						type="button"
-						aria-label={
-							session.active
-								? t("sidebar.archiveRunning")
-								: t("sidebar.archive")
-						}
-						title={
-							session.active
-								? t("sidebar.archiveRunning")
-								: t("sidebar.archive")
-						}
-						disabled={session.active}
-						onClick={() => onToggleArchive(session, true)}
-						className={`absolute right-2 z-10 ${desktopInlineIconButtonClass} disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-sidebar-foreground-muted ${desktopOverlayTopClass} ${
-							session.active
-								? menuOpen
-									? "pointer-events-auto opacity-40"
-									: "opacity-0 group-hover:opacity-40"
-								: menuOpen
-									? "pointer-events-auto opacity-100"
-									: "opacity-0 group-hover:opacity-100"
-						}`}
-					>
-						<Archive className="size-3.5" />
-					</button>
-				</>
+				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+					<DropdownMenuTrigger asChild>
+						<button
+							type="button"
+							aria-label={t("sidebar.moreActions")}
+							className={`absolute right-2 z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-sidebar-foreground-muted transition-[opacity,background-color,color] duration-[var(--dur-1)] hover:bg-sidebar-foreground/15 hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring ${desktopOverlayTopClass} ${
+								menuOpen
+									? "pointer-events-auto bg-sidebar-foreground/15 text-sidebar-foreground opacity-100"
+									: "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+							}`}
+						>
+							<MoreHorizontal className="size-3.5" />
+						</button>
+					</DropdownMenuTrigger>
+					{menuContent}
+				</DropdownMenu>
 			) : saved ? (
 				<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 					<DropdownMenuTrigger asChild>

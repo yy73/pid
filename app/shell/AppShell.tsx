@@ -198,6 +198,7 @@ export function AppShell(props: AppShellProps) {
 		Partial<Record<ShortcutCommandId, AppShortcutBinding>>
 	>({});
 	const composerFocused = signal(false);
+	const refocusComposer = signal(false);
 	const composerComposing = computed(() => composer.state().composing);
 	const registeredShortcuts = computed<Partial<KeyboardShortcutMap>>(() =>
 		Object.fromEntries(
@@ -411,6 +412,22 @@ export function AppShell(props: AppShellProps) {
 				refreshCacheStatus();
 			}),
 		);
+	cleanup(
+		window.on("focusChange", ({ focused }) => {
+			if (!focused) return;
+			if (
+				status().type !== "ready" ||
+				!chatSessionKey() ||
+				modalOpen() ||
+				paletteOpen() ||
+				shownTerminal() ||
+				shownGitProjectId() ||
+				shownFile()
+			)
+				return;
+			refocusComposer.set(true);
+		}),
+	);
 	const sidebarCard = computed(sidebarSurface);
 	const titleBarOptions = computed(() => windowTitleBarOptions(sidebarCard()));
 	effect(() => {
@@ -485,10 +502,13 @@ export function AppShell(props: AppShellProps) {
 			shownGitProjectId() ||
 			shownFile()
 				? null
-				: (store.newChatFocus() ?? store.sessionSwitchFocus()),
+				: (store.newChatFocus() ??
+					store.sessionSwitchFocus() ??
+					(refocusComposer() ? chatSessionKey() : null)),
 		handled: () => {
 			store.clearNewChatFocus();
 			store.clearSessionSwitchFocus();
+			refocusComposer.set(false);
 		},
 	};
 	const openAddProject = (connectionId: string | null) => {

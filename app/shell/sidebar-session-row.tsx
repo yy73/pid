@@ -463,49 +463,48 @@ export function SessionRow(props: {
 			/>
 		) : null;
 
+	const moreActionsMenu = () =>
+		!navigationOnly && saved() ? (
+			<Menu
+				class="absolute top-0 right-0 z-20 size-6"
+				open={menuOpen()}
+				onOpenChange={(event) => {
+					menuOpen.set(event.open);
+					resetDelete(event);
+				}}
+				onClose={startRenameAfterMenuClose}
+				align="end"
+				popupStyle={{ minWidth: 0 }}
+				trigger={
+					<Button
+						{...menuHover.props}
+						testID={`session:${session().id}:menu`}
+						class={`size-6 items-center justify-center rounded-md duration-100 hover:bg-sidebar-foreground/15 ${shownWhileMenu(
+							HOVER_ACTION,
+							"bg-sidebar-foreground/15 opacity-100",
+						)}`}
+						style={{ transitionProperty: "opacity, background-color" }}
+						focusVisibleStyle={sidebarFocusRing()}
+						accessibilityLabel={t("sidebar.moreActions")}
+					>
+						<Icon
+							name="MoreHorizontal"
+							size={14}
+							color={token(
+								menuHover.hovered() || menuOpen()
+									? "sidebar-foreground"
+									: "sidebar-foreground-muted",
+							)}
+						/>
+					</Button>
+				}
+			>
+				{menuItems}
+			</Menu>
+		) : null;
 	const leading = () => (
 		<View class="relative h-6 w-4 shrink-0 items-center justify-center">
 			{unreadMarker}
-			{() =>
-				!navigationOnly && saved() ? (
-					<Menu
-						class="absolute top-0 -left-1 z-20 size-6"
-						open={menuOpen()}
-						onOpenChange={(event) => {
-							menuOpen.set(event.open);
-							resetDelete(event);
-						}}
-						onClose={startRenameAfterMenuClose}
-						align="start"
-						popupStyle={{ minWidth: 0 }}
-						trigger={
-							<Button
-								{...menuHover.props}
-								testID={`session:${session().id}:menu`}
-								class={`size-6 items-center justify-center rounded-md duration-100 hover:bg-sidebar-foreground/15 ${shownWhileMenu(
-									HOVER_ACTION,
-									"bg-sidebar-foreground/15 opacity-100",
-								)}`}
-								style={{ transitionProperty: "opacity, background-color" }}
-								focusVisibleStyle={sidebarFocusRing()}
-								accessibilityLabel={t("sidebar.moreActions")}
-							>
-								<Icon
-									name="MoreHorizontal"
-									size={14}
-									color={token(
-										menuHover.hovered() || menuOpen()
-											? "sidebar-foreground"
-											: "sidebar-foreground-muted",
-									)}
-								/>
-							</Button>
-						}
-					>
-						{menuItems}
-					</Menu>
-				) : null
-			}
 		</View>
 	);
 	const ageInArchiveSlotClass = () => {
@@ -569,27 +568,7 @@ export function SessionRow(props: {
 					) : null
 				}
 				{() => (age() ? ageLabel(ageInArchiveSlotClass) : null)}
-				{() =>
-					!navigationOnly && saved() ? (
-						<Button
-							testID={`session:${session().id}:archive-button`}
-							class={`absolute top-0 right-0 z-20 size-6 items-center justify-center rounded-sm hover:bg-sidebar-foreground/15 ${shownWhileMenu(
-								HOVER_ACTION,
-								"opacity-100",
-							)}`}
-							focusVisibleStyle={sidebarFocusRing()}
-							accessibilityLabel={archiveLabel()}
-							disabled={session().active}
-							onPress={toggleArchive}
-						>
-							<Icon
-								name="Archive"
-								size={14}
-								color={token("sidebar-foreground-muted")}
-							/>
-						</Button>
-					) : null
-				}
+				{() => moreActionsMenu()}
 			</View>
 		);
 

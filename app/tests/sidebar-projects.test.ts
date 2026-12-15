@@ -214,7 +214,7 @@ test("a session row's menu renames it inline and refreshes the list", async () =
 	await becomes(app, reads, before + 1);
 });
 
-test("the hover archive closes the open session and Undo restores it", async () => {
+test("the menu archive closes the open session and Undo restores it", async () => {
 	const app = await openSidebar({
 		"pilo.collapsedSections@local": JSON.stringify({ "ws:pilo": false }),
 	});
@@ -222,7 +222,9 @@ test("the hover archive closes the open session and Undo restores it", async () 
 	await app.press("id:session:s4");
 	await app.waitFor("id:session-header");
 	await app.hover("id:session:s4");
-	await app.press("id:session:s4:archive-button");
+	await app.press("id:session:s4:menu");
+	await app.waitFor("id:session:s4:archive");
+	await app.press("id:session:s4:archive");
 	await app.waitFor("text:Session archived");
 	await app.waitFor("id:session:s4", { state: "gone" });
 	await app.waitFor("id:session-header", { state: "gone" });

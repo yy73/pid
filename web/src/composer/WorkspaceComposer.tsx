@@ -79,6 +79,19 @@ export function WorkspaceComposer({
 	const locked = headerMissing || readOnly;
 	const effectiveDisabled = disabled || locked;
 
+	// Returning to the window puts the caret back into the prompt unless another
+	// control still holds the focus.
+	useEffect(() => {
+		if (effectiveDisabled) return;
+		const handleWindowFocus = () => {
+			const active = document.activeElement;
+			if (active && active !== document.body) return;
+			textareaRef.current?.focus();
+		};
+		window.addEventListener("focus", handleWindowFocus);
+		return () => window.removeEventListener("focus", handleWindowFocus);
+	}, [effectiveDisabled]);
+
 	const availableModels: readonly PiModel[] = useMemo(
 		() => catalogState?.catalog?.models ?? [],
 		[catalogState],
