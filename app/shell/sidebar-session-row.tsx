@@ -27,6 +27,7 @@ import { MenuItem } from "../ui/menu-item";
 import { createHover } from "../ui/hover";
 import { MOTION, tactileTransition } from "../ui/motion";
 import { AppToaster, showToast } from "../ui/app-toasts";
+import { writeClipboardText } from "../ui/clipboard";
 import { setSessionArchivedWithToast } from "./archive-session";
 import { deleteSessionWithToast } from "./delete-session";
 import { t } from "../state/i18n";
@@ -255,6 +256,16 @@ export function SessionRow(props: {
 		}
 	};
 
+	/** Copies the Pi session id: what another client addresses this session by. */
+	const copySessionId = () =>
+		void writeClipboardText(session().id)
+			.then(() =>
+				showToast(toasts, { variant: "success", title: t("chat.copied") }),
+			)
+			.catch(() =>
+				showToast(toasts, { variant: "error", title: t("chat.copyFailed") }),
+			);
+
 	const deleteSession = () =>
 		void deleteSessionWithToast(
 			store,
@@ -286,6 +297,17 @@ export function SessionRow(props: {
 				}}
 			>
 				<Text class="font-sans">{() => t("sidebar.rename")}</Text>
+			</MenuItem>
+			<MenuItem
+				testID={`session:${session().id}:copy-id`}
+				indicatorClass="hidden"
+				icon={<Icon name="Copy" size={14} />}
+				onSelect={copySessionId}
+			>
+				<Text class="font-sans">{() => t("sidebar.copySessionId")}</Text>
+				<Text class="ml-auto max-w-24 shrink-0 truncate font-mono text-xs text-muted-foreground">
+					{session().id}
+				</Text>
 			</MenuItem>
 			<MenuItem
 				testID={`session:${session().id}:refresh`}

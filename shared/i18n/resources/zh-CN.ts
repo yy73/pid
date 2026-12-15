@@ -1023,6 +1023,7 @@ const zhCN = {
 		deleteRunningConfirm: "停止并删除",
 		delete: "删除",
 		rename: "重命名",
+		copySessionId: "复制会话 ID",
 		editSessionTitle: "修改会话标题",
 		renamePlaceholder: "会话标题",
 		searchSessions: "搜索会话",

@@ -214,6 +214,17 @@ test("a session row's menu renames it inline and refreshes the list", async () =
 	await becomes(app, reads, before + 1);
 });
 
+test("a session row's menu copies the Pi session id", async () => {
+	const app = await openSidebar({
+		"pilo.collapsedSections@local": JSON.stringify({ "ws:pilo": false }),
+	});
+	await app.waitFor("id:session:s4");
+	await app.press("id:session:s4:menu");
+	await app.waitFor("id:session:s4:copy-id");
+	await app.press("id:session:s4:copy-id");
+	expect(await app.clipboard()).toBe("s4");
+});
+
 test("the menu archive closes the open session and Undo restores it", async () => {
 	const app = await openSidebar({
 		"pilo.collapsedSections@local": JSON.stringify({ "ws:pilo": false }),

@@ -1080,6 +1080,7 @@ const enUS = {
 		deleteRunningConfirm: "Stop & delete",
 		delete: "Delete",
 		rename: "Rename",
+		copySessionId: "Copy session ID",
 		editSessionTitle: "Edit session title",
 		renamePlaceholder: "Session title",
 		searchSessions: "Search sessions",
