@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
           platform='${{ github.event_name == 'workflow_dispatch' && inputs.platform || 'all' }}'
           windows='{"platform":"windows","runner":"windows-2022","arch":"x64","nsh_asset":"nsh-windows-x86_64.zip"}'
-          macos='{"platform":"macos","runner":"macos-26","arch":"arm64","nsh_asset":"nsh-macos-arm64.tar.gz"}'
+          macos='{"platform":"macos","runner":"macos-15","arch":"arm64","nsh_asset":"nsh-macos-arm64.tar.gz"}'
           linux='{"platform":"linux","runner":"ubuntu-24.04","arch":"x64","nsh_asset":"nsh-linux-x86_64.tar.gz"}'
           case "$platform" in
             all) include="$windows,$macos,$linux" ;;
