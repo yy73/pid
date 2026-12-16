@@ -305,9 +305,6 @@ export function SessionRow(props: {
 				onSelect={copySessionId}
 			>
 				<Text class="font-sans">{() => t("sidebar.copySessionId")}</Text>
-				<Text class="ml-auto max-w-24 shrink-0 truncate font-mono text-xs text-muted-foreground">
-					{session().id}
-				</Text>
 			</MenuItem>
 			<MenuItem
 				testID={`session:${session().id}:refresh`}

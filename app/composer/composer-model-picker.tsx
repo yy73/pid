@@ -300,11 +300,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
 
 	const searchField = () => (
 		<View class="px-1 pb-2">
-			<View
-				class="relative justify-center"
-				focusable={false}
-				onPress={() => searchRef?.focus()}
-			>
+			<View class="relative justify-center" onPress={() => searchRef?.focus()}>
 				<Input
 					testID="run-config-model-search"
 					autoFocus

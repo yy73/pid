@@ -3,6 +3,7 @@ import {
 	computed,
 	effect,
 	type JSX,
+	lifecycle,
 	platform,
 	signal,
 	token,
@@ -412,9 +413,18 @@ export function AppShell(props: AppShellProps) {
 				refreshCacheStatus();
 			}),
 		);
-	cleanup(
-		window.on("focusChange", ({ focused }) => {
-			if (!focused) return;
+	// Returning to the app from another app puts the caret back into the prompt
+	// unless another control still holds the focus. `lifecycle` changes only
+	// when the app itself comes forward, unlike `window.focusChange`, which
+	// also fires when a menu's overlay panel hands the keyboard back to the
+	// window and would steal it from the search field in that panel.
+	let previousLifecycle = untracked(lifecycle);
+	effect(() => {
+		const current = lifecycle();
+		const returning = current === "active" && previousLifecycle !== "active";
+		previousLifecycle = current;
+		if (!returning) return;
+		untracked(() => {
 			if (
 				status().type !== "ready" ||
 				!chatSessionKey() ||
@@ -426,8 +436,8 @@ export function AppShell(props: AppShellProps) {
 			)
 				return;
 			refocusComposer.set(true);
-		}),
-	);
+		});
+	});
 	const sidebarCard = computed(sidebarSurface);
 	const titleBarOptions = computed(() => windowTitleBarOptions(sidebarCard()));
 	effect(() => {
