@@ -20,10 +20,12 @@ import {
 	SUBAGENT_ASYNC_WIDGET_KEY,
 	SUBAGENT_INSPECT_REQUEST_ID_PREFIX,
 	SUBAGENT_INSPECT_WIDGET_KEY,
+	isSubagentActiveState,
 	parseSubagentAsyncWidget,
 	parseSubagentInspectWidget,
 	type SubagentInspectReply,
 	type SubagentSnapshotView,
+	type SubagentTarget,
 } from "./chat-subagents";
 
 export type ExtensionUiRequest = Extract<
@@ -75,6 +77,7 @@ type PendingSubagentInspect = {
 	sessionKey: string;
 	key: string;
 	generation: number;
+	quiet: boolean;
 	timer: ReturnType<typeof setTimeout>;
 };
 
@@ -94,6 +97,7 @@ export class ChatExtensionUi {
 	private readonly subagentSnapshots = signal<
 		ReadonlyMap<string, SubagentSnapshotEntry>
 	>(new Map());
+	private readonly subagentSelected = signal<SubagentTarget | null>(null);
 	private readonly subagentInspects = signal<
 		ReadonlyMap<string, SubagentInspectState>
 	>(new Map());
@@ -157,9 +161,25 @@ export class ChatExtensionUi {
 		);
 	}
 
+	/** The read-only subagent panel's target for this session, when open. */
+	subagentPanel(sessionKey: string | undefined): SubagentTarget | null {
+		const target = this.subagentSelected();
+		if (!target || !sessionKey || target.sessionKey !== sessionKey) return null;
+		return target;
+	}
+
+	openSubagent(target: SubagentTarget) {
+		if (!this.disposed) this.subagentSelected.set(target);
+	}
+
+	closeSubagent() {
+		this.subagentSelected.set(null);
+	}
+
 	/**
 	 * Asks Pi for a read-only view of one background child through the
 	 * pi-subagents extension command. The answer arrives on `subagent-inspect`.
+	 * Quiet refreshes keep the last reply visible and skip while one is pending.
 	 */
 	requestSubagentInspect(
 		sessionKey: string,
@@ -167,12 +187,19 @@ export class ChatExtensionUi {
 		key: string,
 		runId: string,
 		childId?: string,
+		options?: { quiet?: boolean },
 	): string | null {
 		if (this.disposed) return null;
+		const quiet = options?.quiet === true;
+		const slot = subagentInspectSlot(sessionKey, key);
+		const pendingId = this.subagentRequestByTarget.get(slot);
+		if (quiet && pendingId !== undefined) return pendingId;
 		this.cancelSubagentInspectTarget(sessionKey, key);
 		const requestId = newSubagentInspectRequestId();
 		const target = [runId, ...(childId ? [childId] : [])];
+		const existing = this.subagentInspect(sessionKey, key);
 		if (target.some((arg) => !/^\S{1,256}$/.test(arg))) {
+			if (quiet && existing) return null;
 			this.setSubagentInspect(sessionKey, key, {
 				status: "failed",
 				requestId,
@@ -182,12 +209,14 @@ export class ChatExtensionUi {
 			});
 			return null;
 		}
-		this.setSubagentInspect(sessionKey, key, {
-			status: "loading",
-			requestId,
-			key,
-			generation,
-		});
+		if (!quiet || !existing) {
+			this.setSubagentInspect(sessionKey, key, {
+				status: "loading",
+				requestId,
+				key,
+				generation,
+			});
+		}
 		const timer = setTimeout(() => {
 			if (this.subagentPending.get(requestId)?.timer !== timer) return;
 			this.failSubagentInspect(requestId, t("chat.subagentInspectTimeout"));
@@ -197,12 +226,10 @@ export class ChatExtensionUi {
 			sessionKey,
 			key,
 			generation,
+			quiet,
 			timer,
 		});
-		this.subagentRequestByTarget.set(
-			subagentInspectSlot(sessionKey, key),
-			requestId,
-		);
+		this.subagentRequestByTarget.set(slot, requestId);
 		const message = `/subagents-inspect-rpc ${requestId} ${target.join(" ")} --lines 100`;
 		void this.client
 			.sendChatCommand(sessionKey, {
@@ -380,6 +407,7 @@ export class ChatExtensionUi {
 		this.subagentRequestByTarget.clear();
 		this.subagentSnapshots.set(new Map());
 		this.subagentInspects.set(new Map());
+		this.subagentSelected.set(null);
 		for (const dialog of this.pending()) this.remove(dialog);
 	}
 
@@ -437,10 +465,9 @@ export class ChatExtensionUi {
 			if (!parsed) return;
 			const current = this.subagentSnapshots().get(sessionKey);
 			if (parsed.type === "clear") {
-				if (current && event.generation >= current.generation) {
-					this.setSubagentSnapshot(sessionKey, null);
-					this.clearSubagentInspectsForSession(sessionKey);
-				}
+				// pi-subagents clears the widget when jobs are cleaned up (or
+				// briefly during compaction). Keep the finished rows so the
+				// capsule can still reopen their retained logs.
 				return;
 			}
 			if (
@@ -454,10 +481,21 @@ export class ChatExtensionUi {
 			if (current && current.generation !== event.generation) {
 				this.clearSubagentInspectsForSession(sessionKey);
 			}
+			const previousRuns =
+				current &&
+				current.generation === event.generation &&
+				current.snapshot.runs.length > 0
+					? current.snapshot.runs
+					: [];
+			const runIds = new Set(parsed.snapshot.runs.map((run) => run.id));
+			const completed = previousRuns.filter(
+				(run) => !runIds.has(run.id) && !isSubagentActiveState(run.state),
+			);
+			const runs = [...parsed.snapshot.runs, ...completed].slice(0, 20);
 			this.setSubagentSnapshot(sessionKey, {
 				generation: event.generation,
 				sequence: event.sequence,
-				snapshot: parsed.snapshot,
+				snapshot: { ...parsed.snapshot, runs },
 			});
 			return;
 		}
@@ -473,16 +511,18 @@ export class ChatExtensionUi {
 			this.subagentRequestByTarget.delete(slot);
 		}
 		if (reply.error) {
-			this.setSubagentInspect(pending.sessionKey, pending.key, {
-				status: "failed",
-				requestId: reply.requestId,
-				key: pending.key,
-				generation: pending.generation,
-				message:
-					reply.error.message ??
-					reply.error.code ??
-					t("chat.subagentInspectFailed"),
-			});
+			if (!pending.quiet) {
+				this.setSubagentInspect(pending.sessionKey, pending.key, {
+					status: "failed",
+					requestId: reply.requestId,
+					key: pending.key,
+					generation: pending.generation,
+					message:
+						reply.error.message ??
+						reply.error.code ??
+						t("chat.subagentInspectFailed"),
+				});
+			}
 		} else {
 			this.setSubagentInspect(pending.sessionKey, pending.key, {
 				status: "ready",
@@ -515,6 +555,9 @@ export class ChatExtensionUi {
 	}
 
 	private clearSubagentRuntime(sessionKey: string) {
+		if (this.subagentSelected()?.sessionKey === sessionKey) {
+			this.subagentSelected.set(null);
+		}
 		if (this.subagentSnapshots().has(sessionKey)) {
 			this.setSubagentSnapshot(sessionKey, null);
 		}
@@ -563,6 +606,7 @@ export class ChatExtensionUi {
 		if (this.subagentRequestByTarget.get(slot) === requestId) {
 			this.subagentRequestByTarget.delete(slot);
 		}
+		if (pending.quiet) return;
 		this.setSubagentInspect(pending.sessionKey, pending.key, {
 			status: "failed",
 			requestId,

@@ -5,11 +5,18 @@ import type { PiloClientEvent } from "../../shared/api/pilo-client.ts";
 import type { AppToasts } from "../../app/ui/app-toasts.tsx";
 import { ChatExtensionUi } from "../../app/chat/chat-extension-ui.ts";
 import {
+	collectSubagentLogDirs,
+	findSubagentNode,
 	flattenSubagentRuns,
+	joinSubagentPath,
 	parseSubagentAsyncWidget,
 	parseSubagentInspectWidget,
+	splitSubagentLogChunks,
 	subagentElapsedMs,
+	subagentFileUrl,
+	subagentLogCandidates,
 	type SubagentNodeView,
+	type SubagentTarget,
 } from "../../app/chat/chat-subagents.ts";
 
 type ExtensionEvent = Extract<
@@ -246,16 +253,50 @@ test("ChatExtensionUi stores snapshots per session, clears stale ones, and ignor
 		"researcher",
 	);
 
-	// The empty widget clears the session's snapshot.
-	ui.receive(widgetEvent({ sequence: 6, widgetLines: null }), {} as never);
-	assert.equal(ui.subagentSnapshot("session-a"), null);
+	// pi-subagents clears the widget after a run; finished rows stay viewable.
+	const completed = asyncSnapshot();
+	completed.runs[0]!.state = "complete";
+	ui.receive(snapshotEvent(6, completed), {} as never);
+	ui.receive(widgetEvent({ sequence: 7, widgetLines: null }), {} as never);
+	assert.equal(
+		ui.subagentSnapshot("session-a")?.snapshot.runs[0]?.state,
+		"complete",
+	);
+
+	// A newer snapshot merges previously finished rows (bounded history).
+	ui.receive(
+		snapshotEvent(8, {
+			...asyncSnapshot(),
+			runs: [
+				{
+					id: "run-2",
+					kind: "subagent",
+					label: "worker",
+					state: "running",
+					children: [],
+				},
+			],
+		}),
+		{} as never,
+	);
+	const merged = ui.subagentSnapshot("session-a")?.snapshot.runs ?? [];
+	assert.deepEqual(
+		merged.map((run) => run.id),
+		["run-2", "run-1"],
+	);
+	const node = findSubagentNode(merged, { runId: "run-1" });
+	assert.equal(node?.node.state, "complete");
+	assert.equal(
+		findSubagentNode(merged, { runId: "run-1", childId: "child-1" })?.node
+			.label,
+		"reader",
+	);
 
 	// Process stop/failure clears widget state.
-	ui.receive(snapshotEvent(7), {} as never);
 	ui.receive(
 		{
 			type: "process_state",
-			sequence: 8,
+			sequence: 9,
 			sessionKey: "session-a",
 			projectId: "p1",
 			generation: 1,
@@ -418,4 +459,299 @@ test("ChatExtensionUi rejects targets that cannot be passed as command arguments
 	assert.equal(sent.length, 0);
 	const state = ui.subagentInspect("session-a", "node");
 	assert.equal(state?.status, "failed");
+});
+
+test("collects async log directories from the parent subagent tool result", () => {
+	const dirs = collectSubagentLogDirs([
+		{
+			id: "u1",
+			role: "user",
+			text: "research",
+			time: "10:00",
+		},
+		{
+			id: "a1",
+			role: "assistant",
+			text: "",
+			time: "10:00",
+			content: [
+				{
+					id: "call-1",
+					type: "tool",
+					toolName: "subagent",
+					status: "complete",
+					result: {
+						content: [{ type: "text", text: "Async single: researcher" }],
+						details: {
+							mode: "single",
+							asyncId: "run-1",
+							asyncDir: "/tmp/pi-subagents-uid-501/async-subagent-runs/run-1",
+						},
+					},
+				},
+			],
+		},
+		{
+			id: "a2",
+			role: "assistant",
+			text: "",
+			time: "10:01",
+			content: [
+				{
+					id: "call-2",
+					type: "tool",
+					toolName: "subagent",
+					status: "complete",
+					result: {
+						details: {
+							runs: [
+								{
+									runId: "run-2",
+									asyncDir: "/tmp/runs/run-2",
+								},
+							],
+						},
+					},
+				},
+			],
+		},
+	]);
+	assert.equal(
+		dirs.get("run-1")?.asyncDir,
+		"/tmp/pi-subagents-uid-501/async-subagent-runs/run-1",
+	);
+	assert.equal(dirs.get("run-2")?.asyncDir, "/tmp/runs/run-2");
+	assert.equal(dirs.get("missing"), undefined);
+});
+
+test("chooses complete output log candidates for root and child rows", () => {
+	const status = JSON.stringify({
+		runId: "run-1",
+		mode: "single",
+		outputFile: "/tmp/runs/run-1/output-0.log",
+		steps: [{ agent: "researcher", runId: "child-1" }],
+	});
+	assert.deepEqual(
+		subagentLogCandidates("/tmp/runs/run-1", { runId: "run-1" }, status),
+		["/tmp/runs/run-1/output-0.log"],
+	);
+	assert.deepEqual(
+		subagentLogCandidates(
+			"/tmp/runs/run-1",
+			{ runId: "run-1", childId: "child-1" },
+			status,
+		),
+		["/tmp/runs/run-1/output-0.log"],
+	);
+	assert.deepEqual(
+		subagentLogCandidates(
+			"/tmp/runs/run-1",
+			{ runId: "run-1", childId: "child-2" },
+			JSON.stringify({
+				runId: "run-1",
+				mode: "parallel",
+				outputFile: "/tmp/runs/run-1/output-1.log",
+				steps: [
+					{ agent: "a", workflowKey: "child-1" },
+					{ agent: "b", workflowKey: "child-2" },
+				],
+			}),
+		),
+		["/tmp/runs/run-1/output-1.log"],
+	);
+	// Without status.json a root still tries output-0.log.
+	assert.deepEqual(
+		subagentLogCandidates("/tmp/runs/run-1", { runId: "run-1" }, null),
+		["/tmp/runs/run-1/output-0.log"],
+	);
+	// Only output-<n>.log files inside the run directory are accepted.
+	assert.deepEqual(
+		subagentLogCandidates(
+			"/tmp/runs/run-1",
+			{ runId: "run-1" },
+			JSON.stringify({ outputFile: "/etc/passwd", steps: [] }),
+		),
+		["/tmp/runs/run-1/output-0.log"],
+	);
+	assert.deepEqual(
+		subagentLogCandidates(
+			"/tmp/runs/run-1",
+			{ runId: "run-1" },
+			JSON.stringify({ outputFile: "/tmp/other/output-1.log", steps: [] }),
+		),
+		["/tmp/runs/run-1/output-0.log"],
+	);
+	// Nested workflow children resolve against their own async directory.
+	assert.deepEqual(
+		subagentLogCandidates(
+			"/tmp/runs/run-1",
+			{ runId: "run-1", childId: "nested-1" },
+			JSON.stringify({
+				runId: "run-1",
+				mode: "workflow",
+				steps: [
+					{
+						workflowKey: "lane-1",
+						children: [
+							{
+								id: "nested-1",
+								asyncDir: "/tmp/runs/nested/run-1/nested-1",
+							},
+						],
+					},
+				],
+			}),
+		),
+		["/tmp/runs/nested/run-1/nested-1/output-0.log"],
+	);
+	assert.equal(
+		joinSubagentPath("C:\\runs\\run-1\\", "status.json"),
+		"C:\\runs\\run-1\\status.json",
+	);
+});
+
+test("turns artifact paths into file URLs and chunks huge logs", () => {
+	assert.equal(
+		subagentFileUrl(
+			"/tmp/pi-subagents-uid-501/async-subagent-runs/run-1/output-0.log",
+		),
+		"file:///tmp/pi-subagents-uid-501/async-subagent-runs/run-1/output-0.log",
+	);
+	assert.equal(
+		subagentFileUrl("/tmp/报告 page/output-0.log"),
+		"file:///tmp/%E6%8A%A5%E5%91%8A%20page/output-0.log",
+	);
+	assert.equal(
+		subagentFileUrl("C:\\Users\\wenlong\\App Data\\output-0.log"),
+		"file:///C:/Users/wenlong/App%20Data/output-0.log",
+	);
+	const lines = Array.from({ length: 205 }, (_, index) => `line ${index}`);
+	const chunks = splitSubagentLogChunks(lines.join("\n"));
+	assert.equal(chunks.length, 3);
+	assert.equal(chunks[0]?.split("\n").length, 80);
+	assert.equal(chunks[2]?.split("\n").length, 45);
+	assert.equal(splitSubagentLogChunks("short\nlog").length, 1);
+});
+
+test("ChatExtensionUi opens the read-only panel and quiet refreshes keep content", () => {
+	const { ui, sent } = makeUi(500);
+	ui.receive(snapshotEvent(5), {} as never);
+	const target: SubagentTarget = {
+		sessionKey: "session-a",
+		generation: 1,
+		key: "run:0:run-1",
+		runId: "run-1",
+		label: "researcher",
+		state: "running",
+	};
+	ui.openSubagent(target);
+	assert.deepEqual(ui.subagentPanel("session-a"), target);
+	assert.equal(ui.subagentPanel("session-b"), null);
+
+	const requestId = ui.requestSubagentInspect(
+		"session-a",
+		1,
+		target.key,
+		target.runId,
+	);
+	assert.ok(requestId);
+	ui.receive(
+		inspectEvent(6, {
+			kind: "pi-subagents.inspect-reply",
+			version: 1,
+			requestId,
+			asyncId: "run-1",
+			task: "first",
+		}),
+		{} as never,
+	);
+	assert.equal(ui.subagentInspect("session-a", target.key)?.status, "ready");
+
+	const before = sent.length;
+	const refresh = ui.requestSubagentInspect(
+		"session-a",
+		1,
+		target.key,
+		target.runId,
+		undefined,
+		{ quiet: true },
+	);
+	assert.ok(refresh);
+	assert.equal(sent.length, before + 1);
+	// A quiet refresh keeps the current reply visible instead of showing loading.
+	assert.equal(ui.subagentInspect("session-a", target.key)?.status, "ready");
+	// A duplicate quiet refresh while one is in flight is skipped.
+	ui.requestSubagentInspect(
+		"session-a",
+		1,
+		target.key,
+		target.runId,
+		undefined,
+		{
+			quiet: true,
+		},
+	);
+	assert.equal(sent.length, before + 1);
+	// A failed quiet refresh does not clobber the ready reply.
+	ui.receive(
+		{
+			type: "rpc_message",
+			sequence: 7,
+			sessionKey: "session-a",
+			projectId: "p1",
+			generation: 1,
+			message: {
+				type: "response",
+				command: "prompt",
+				id: refresh,
+				success: false,
+				error: "busy",
+			},
+		},
+		{} as never,
+	);
+	const stillReady = ui.subagentInspect("session-a", target.key);
+	assert.equal(stillReady?.status, "ready");
+	if (stillReady?.status === "ready")
+		assert.equal(stillReady.reply.task, "first");
+
+	const second = ui.requestSubagentInspect(
+		"session-a",
+		1,
+		target.key,
+		target.runId,
+		undefined,
+		{ quiet: true },
+	);
+	assert.ok(second);
+	ui.receive(
+		inspectEvent(8, {
+			kind: "pi-subagents.inspect-reply",
+			version: 1,
+			requestId: second,
+			asyncId: "run-1",
+			task: "second",
+		}),
+		{} as never,
+	);
+	const updated = ui.subagentInspect("session-a", target.key);
+	assert.equal(updated?.status, "ready");
+	if (updated?.status === "ready") assert.equal(updated.reply.task, "second");
+
+	ui.closeSubagent();
+	assert.equal(ui.subagentPanel("session-a"), null);
+	ui.openSubagent(target);
+	ui.receive(
+		{
+			type: "process_state",
+			sequence: 9,
+			sessionKey: "session-a",
+			projectId: "p1",
+			generation: 1,
+			state: "stopped",
+		},
+		{} as never,
+	);
+	assert.equal(ui.subagentPanel("session-a"), null);
+	ui.dispose();
 });

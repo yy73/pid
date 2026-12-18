@@ -19,6 +19,8 @@ import { CacheKeepAliveNotice } from "../chat/cache-keep-alive-notice";
 import { ChatAgentActivityIndicator } from "../chat/chat-agent-activity";
 import { ChatExtensionNotifications } from "../chat/chat-extension-notifications";
 import { ChatSubagentCapsule } from "../chat/chat-subagent-capsule";
+import { ChatSubagentPanel } from "../chat/chat-subagent-panel";
+import { subagentFileUrl } from "../chat/chat-subagents";
 import { ChatExtensionPrompt } from "../chat/chat-extension-prompt";
 import { ChatImageLightbox } from "../chat/chat-image-lightbox";
 import { ChatMessageList } from "../chat/chat-message-list";
@@ -103,6 +105,26 @@ export function AppShell(props: AppShellProps) {
 			previous?.sessionPath === next?.sessionPath,
 	});
 	const chatSessionKey = computed(() => chatTarget()?.sessionKey ?? null);
+	/** Reads a pi-subagents artifact for the right-side log panel. */
+	const readSubagentFileText = async (path: string): Promise<string | null> => {
+		const url = subagentFileUrl(path);
+		const localReader = props.shell?.readLocalFile;
+		if (localReader) {
+			try {
+				return new TextDecoder().decode(await localReader(url));
+			} catch {
+				// A missing local path or a size limit falls through to the Host.
+			}
+		}
+		const projectId = project()?.id;
+		if (!props.previewFileLink || !projectId) return null;
+		try {
+			const file = await props.previewFileLink(projectId, url);
+			return file?.content ?? null;
+		} catch {
+			return null;
+		}
+	};
 	const toasts = props.toasts ?? new AppToasts();
 	const workspace =
 		props.workspace ??
@@ -972,204 +994,217 @@ export function AppShell(props: AppShellProps) {
 								return centered(<RuntimeStopped />);
 							case "ready":
 								return sessionOpen() ? (
-									<View class="min-h-0 min-w-0 flex-1 flex-col">
-										<ChatMessageList
-											lastSubmission={composer.lastSubmission}
-											assistantText={(text, textKey, streaming) => (
-												<ChatMarkdown
-													text={text}
-													textKey={textKey}
-													streaming={streaming}
-													project={project}
-													readProjectImage={props.readProjectImage}
-													onFileLink={handleFileLink}
-													openExternal={props.shell?.openExternal}
-												/>
-											)}
-											preferences={() => store.state().preferences?.values}
-											onForkAssistant={
-												props.forker
-													? (messageId) =>
-															void props.forker?.forkAssistant(messageId)
-													: undefined
-											}
-											// A temporary chat has no session file to fork; keep this reactive so
-											// toggling temporary chat never remounts the message list or composer.
-											canForkAssistant={() => !temporaryOpen()}
-											forkingMessageId={() =>
-												props.forker?.state().forkingMessageId ?? null
-											}
-											forkDisabled={() =>
-												temporaryOpen() ||
-												chat.state().status !== "ready" ||
-												composer.readOnly() ||
-												(props.forker?.state().forkingMessageId ?? null) !==
-													null
-											}
-											transcript={chat.state}
-											onRetry={() => chat.refresh()}
-											onVisibleRangeChange={(start, end) =>
-												chat.loadRange(start, end)
-											}
-											isPlaceholderFailed={(index) =>
-												chat.isPlaceholderFailed?.(index) ?? false
-											}
-											onRetryPlaceholder={(index) =>
-												chat.retryPlaceholder?.(index)
-											}
-											// Compaction shows under the last message, as React's viewport.
-											footer={() => (
-												<View>
-													{() =>
-														composer.compacting() ? (
-															<ConversationColumn class="py-3">
-																<ChatAgentActivityIndicator
-																	testID="chat-compacting"
-																	label={() => t("chat.compacting")}
-																/>
-															</ConversationColumn>
-														) : null
-													}
-												</View>
-											)}
-											empty={() => (
-												<SessionLanding
-													store={store}
-													project={project}
-													onAddProject={
-														props.projectClient
-															? () => openAddProject(null)
-															: undefined
-													}
-												/>
-											)}
-										/>
-										{/* The composer rises 16pt over the list, as the React page's
+									<View class="min-h-0 min-w-0 flex-1 flex-row">
+										<View class="min-h-0 min-w-0 flex-1 flex-col">
+											<ChatMessageList
+												lastSubmission={composer.lastSubmission}
+												assistantText={(text, textKey, streaming) => (
+													<ChatMarkdown
+														text={text}
+														textKey={textKey}
+														streaming={streaming}
+														project={project}
+														readProjectImage={props.readProjectImage}
+														onFileLink={handleFileLink}
+														openExternal={props.shell?.openExternal}
+													/>
+												)}
+												preferences={() => store.state().preferences?.values}
+												onForkAssistant={
+													props.forker
+														? (messageId) =>
+																void props.forker?.forkAssistant(messageId)
+														: undefined
+												}
+												// A temporary chat has no session file to fork; keep this reactive so
+												// toggling temporary chat never remounts the message list or composer.
+												canForkAssistant={() => !temporaryOpen()}
+												forkingMessageId={() =>
+													props.forker?.state().forkingMessageId ?? null
+												}
+												forkDisabled={() =>
+													temporaryOpen() ||
+													chat.state().status !== "ready" ||
+													composer.readOnly() ||
+													(props.forker?.state().forkingMessageId ?? null) !==
+														null
+												}
+												transcript={chat.state}
+												onRetry={() => chat.refresh()}
+												onVisibleRangeChange={(start, end) =>
+													chat.loadRange(start, end)
+												}
+												isPlaceholderFailed={(index) =>
+													chat.isPlaceholderFailed?.(index) ?? false
+												}
+												onRetryPlaceholder={(index) =>
+													chat.retryPlaceholder?.(index)
+												}
+												// Compaction shows under the last message, as React's viewport.
+												footer={() => (
+													<View>
+														{() =>
+															composer.compacting() ? (
+																<ConversationColumn class="py-3">
+																	<ChatAgentActivityIndicator
+																		testID="chat-compacting"
+																		label={() => t("chat.compacting")}
+																	/>
+																</ConversationColumn>
+															) : null
+														}
+													</View>
+												)}
+												empty={() => (
+													<SessionLanding
+														store={store}
+														project={project}
+														onAddProject={
+															props.projectClient
+																? () => openAddProject(null)
+																: undefined
+														}
+													/>
+												)}
+											/>
+											{/* The composer rises 16pt over the list, as the React page's
 										    `-mt-4`: the messages end behind the card's rounded top. */}
-										<View
-											testID="chat-composer-region"
-											class="relative z-20 -mt-4 w-full shrink-0 pb-4"
-										>
-											<ConversationColumn class="relative">
-												{props.queue ? (
-													<ChatPendingQueue
-														queue={props.queue}
-														composer={composer}
-														sessionKey={chatSessionKey}
-													/>
-												) : null}
-												<Each
-													of={cacheNoticeSessions()}
-													key={(sessionKey) => `cache-keep-alive:${sessionKey}`}
-												>
-													{(sessionKey) => (
-														<CacheKeepAliveNotice
-															status={() => cacheStatus(sessionKey())}
-															onPause={
-																props.onPauseCacheKeepAlive
-																	? () => {
-																			void Promise.resolve(
-																				props.onPauseCacheKeepAlive?.(
-																					sessionKey(),
-																				),
-																			).catch((error: unknown) => {
-																				toasts.show({
-																					variant: "error",
-																					title: t(
-																						"settings.cacheKeepAlivePauseAction",
+											<View
+												testID="chat-composer-region"
+												class="relative z-20 -mt-4 w-full shrink-0 pb-4"
+											>
+												<ConversationColumn class="relative">
+													{props.queue ? (
+														<ChatPendingQueue
+															queue={props.queue}
+															composer={composer}
+															sessionKey={chatSessionKey}
+														/>
+													) : null}
+													<Each
+														of={cacheNoticeSessions()}
+														key={(sessionKey) =>
+															`cache-keep-alive:${sessionKey}`
+														}
+													>
+														{(sessionKey) => (
+															<CacheKeepAliveNotice
+																status={() => cacheStatus(sessionKey())}
+																onPause={
+																	props.onPauseCacheKeepAlive
+																		? () => {
+																				void Promise.resolve(
+																					props.onPauseCacheKeepAlive?.(
+																						sessionKey(),
 																					),
-																					description: userErrorMessage(error),
+																				).catch((error: unknown) => {
+																					toasts.show({
+																						variant: "error",
+																						title: t(
+																							"settings.cacheKeepAlivePauseAction",
+																						),
+																						description:
+																							userErrorMessage(error),
+																					});
 																				});
-																			});
-																		}
-																	: undefined
-															}
-														/>
-													)}
-												</Each>
-
-												{() => {
-													const sessionKey = chatSessionKey();
-													return sessionKey === null ? null : (
-														<ChatTodoCapsule
-															sessionKey={sessionKey}
-															transcript={chat.state}
-															running={() => composer.running()}
-														/>
-													);
-												}}
-												{props.extensionUi ? (
-													<ChatSubagentCapsule
-														ui={props.extensionUi}
-														sessionKey={chatSessionKey}
-													/>
-												) : null}
-												{props.extensionUi ? (
-													<>
-														<ChatExtensionNotifications
-															ui={props.extensionUi}
-															sessionKey={chatSessionKey}
-														/>
-														<ChatExtensionPrompt
-															ui={props.extensionUi}
-															sessionKey={chatSessionKey}
-														/>
-													</>
-												) : null}
-												<ChatComposer
-													store={composer}
-													assistance={assistance}
-													shortcuts={sessionShortcuts}
-													inputFocused={composerInputFocused}
-													focusRequest={focusRequest}
-													sendShortcut={() =>
-														store.state().preferences?.values
-															.sendMessageShortcut
-													}
-													runConfig={
-														props.runConfig
-															? {
-																	config: () =>
-																		props.runConfig?.state() ?? null,
-																	models: () =>
-																		props.catalog?.state()?.catalog?.models ??
-																		[],
-																	scopeModels: () =>
-																		props.runConfig?.scopeModels ?? [],
-																	scope: () =>
-																		props.catalog?.state()?.scope ?? null,
-																	scopeReady: () =>
-																		props.runConfig?.catalogReady ?? false,
-																	loading: () => {
-																		const catalog = props.catalog?.state();
-																		return (
-																			!catalog?.loaded || catalog.refreshing
-																		);
-																	},
-																	error: () =>
-																		props.catalog?.state()?.error ?? null,
-																	savingScope: () =>
-																		props.catalog?.state()?.savingScope ??
-																		false,
-																	onModel: (model) =>
-																		void props.runConfig?.setModel(model),
-																	onThinking: (level) =>
-																		void props.runConfig?.setThinkingLevel(
-																			level,
-																		),
-																	onRefresh: props.catalog
-																		? () => void props.catalog?.refresh()
-																		: undefined,
-																	onSaveScope: props.catalog
-																		? (models) =>
-																				props.catalog!.saveScope(models)
-																		: undefined,
+																			}
+																		: undefined
 																}
-															: undefined
-													}
-												/>
-											</ConversationColumn>
+															/>
+														)}
+													</Each>
+
+													{() => {
+														const sessionKey = chatSessionKey();
+														return sessionKey === null ? null : (
+															<ChatTodoCapsule
+																sessionKey={sessionKey}
+																transcript={chat.state}
+																running={() => composer.running()}
+															/>
+														);
+													}}
+													{props.extensionUi ? (
+														<ChatSubagentCapsule
+															ui={props.extensionUi}
+															sessionKey={chatSessionKey}
+														/>
+													) : null}
+													{props.extensionUi ? (
+														<>
+															<ChatExtensionNotifications
+																ui={props.extensionUi}
+																sessionKey={chatSessionKey}
+															/>
+															<ChatExtensionPrompt
+																ui={props.extensionUi}
+																sessionKey={chatSessionKey}
+															/>
+														</>
+													) : null}
+													<ChatComposer
+														store={composer}
+														assistance={assistance}
+														shortcuts={sessionShortcuts}
+														inputFocused={composerInputFocused}
+														focusRequest={focusRequest}
+														sendShortcut={() =>
+															store.state().preferences?.values
+																.sendMessageShortcut
+														}
+														runConfig={
+															props.runConfig
+																? {
+																		config: () =>
+																			props.runConfig?.state() ?? null,
+																		models: () =>
+																			props.catalog?.state()?.catalog?.models ??
+																			[],
+																		scopeModels: () =>
+																			props.runConfig?.scopeModels ?? [],
+																		scope: () =>
+																			props.catalog?.state()?.scope ?? null,
+																		scopeReady: () =>
+																			props.runConfig?.catalogReady ?? false,
+																		loading: () => {
+																			const catalog = props.catalog?.state();
+																			return (
+																				!catalog?.loaded || catalog.refreshing
+																			);
+																		},
+																		error: () =>
+																			props.catalog?.state()?.error ?? null,
+																		savingScope: () =>
+																			props.catalog?.state()?.savingScope ??
+																			false,
+																		onModel: (model) =>
+																			void props.runConfig?.setModel(model),
+																		onThinking: (level) =>
+																			void props.runConfig?.setThinkingLevel(
+																				level,
+																			),
+																		onRefresh: props.catalog
+																			? () => void props.catalog?.refresh()
+																			: undefined,
+																		onSaveScope: props.catalog
+																			? (models) =>
+																					props.catalog!.saveScope(models)
+																			: undefined,
+																	}
+																: undefined
+														}
+													/>
+												</ConversationColumn>
+											</View>
 										</View>
+										{props.extensionUi ? (
+											<ChatSubagentPanel
+												ui={props.extensionUi}
+												sessionKey={chatSessionKey}
+												transcript={chat.state}
+												readFileText={readSubagentFileText}
+											/>
+										) : null}
 									</View>
 								) : (
 									centered(

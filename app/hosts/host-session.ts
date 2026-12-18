@@ -280,7 +280,13 @@ export class HostSession {
 			settings: client,
 			projectClient: offersWorkspace("project.add") ? client : undefined,
 			canRemoveProjects: offersWorkspace("project.remove"),
-			shell: local ? shell : { ...shell, pickLocalProjectDirectory: undefined },
+			shell: local
+				? shell
+				: {
+						...shell,
+						pickLocalProjectDirectory: undefined,
+						readLocalFile: undefined,
+					},
 			sidebarSettings: this.sidebarSettings,
 			toasts: this.toasts,
 			workspace: this.workspace,

@@ -109,6 +109,7 @@ export interface AppShellProps {
 		| "notifications"
 		| "createUpdate"
 		| "cli"
+		| "readLocalFile"
 	>;
 	/** Desktop updater state shared by the sidebar button, About pane, and update dialog. */
 	update?: DesktopUpdate;
