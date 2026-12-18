@@ -18,6 +18,7 @@ import type { WorkspaceLineRange } from "@shared/project-workspace";
 import { CacheKeepAliveNotice } from "../chat/cache-keep-alive-notice";
 import { ChatAgentActivityIndicator } from "../chat/chat-agent-activity";
 import { ChatExtensionNotifications } from "../chat/chat-extension-notifications";
+import { ChatSubagentCapsule } from "../chat/chat-subagent-capsule";
 import { ChatExtensionPrompt } from "../chat/chat-extension-prompt";
 import { ChatImageLightbox } from "../chat/chat-image-lightbox";
 import { ChatMessageList } from "../chat/chat-message-list";
@@ -1097,6 +1098,12 @@ export function AppShell(props: AppShellProps) {
 														/>
 													);
 												}}
+												{props.extensionUi ? (
+													<ChatSubagentCapsule
+														ui={props.extensionUi}
+														sessionKey={chatSessionKey}
+													/>
+												) : null}
 												{props.extensionUi ? (
 													<>
 														<ChatExtensionNotifications
