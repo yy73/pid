@@ -22,6 +22,10 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../extensions/ssh-workspace.js"),
     ),
     (
+        "subagent-stop.js",
+        include_str!("../extensions/subagent-stop.js"),
+    ),
+    (
         "stream-guard.js",
         include_str!("../extensions/stream-guard.js"),
     ),

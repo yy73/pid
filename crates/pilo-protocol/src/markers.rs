@@ -10,6 +10,7 @@ pub const NEXT_PROMPT: &str = "pilo.next-prompt.v1";
 pub const NEXT_PROMPT_READY: &str = "pilo.next-prompt.ready.v1";
 pub const MODEL_CATALOG: &str = "pilo.model-catalog.v1";
 pub const MODEL_CATALOG_ERROR: &str = "pilo.model-catalog-error.v1";
+pub const SUBAGENT_STOP: &str = "pilo.subagent-stop.v1";
 
 pub const LEGACY_MODEL_CATALOG: &str = "pilo-model-catalog:v1";
 pub const LEGACY_MODEL_CATALOG_ERROR: &str = "pilo-model-catalog:error";
@@ -23,6 +24,7 @@ pub const ALL_MARKERS: &[(&str, &str)] = &[
     ("NEXT_PROMPT_READY", NEXT_PROMPT_READY),
     ("MODEL_CATALOG", MODEL_CATALOG),
     ("MODEL_CATALOG_ERROR", MODEL_CATALOG_ERROR),
+    ("SUBAGENT_STOP", SUBAGENT_STOP),
 ];
 
 fn is_valid_channel(channel: &str) -> bool {

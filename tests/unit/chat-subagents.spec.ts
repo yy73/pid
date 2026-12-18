@@ -5,12 +5,14 @@ import type { PiloClientEvent } from "../../shared/api/pilo-client.ts";
 import type { AppToasts } from "../../app/ui/app-toasts.tsx";
 import { ChatExtensionUi } from "../../app/chat/chat-extension-ui.ts";
 import {
+	SUBAGENT_STOP_WIDGET_KEY,
 	collectSubagentLogDirs,
 	findSubagentNode,
 	flattenSubagentRuns,
 	joinSubagentPath,
 	parseSubagentAsyncWidget,
 	parseSubagentInspectWidget,
+	parseSubagentStopWidget,
 	splitSubagentLogChunks,
 	subagentElapsedMs,
 	subagentFileUrl,
@@ -753,5 +755,178 @@ test("ChatExtensionUi opens the read-only panel and quiet refreshes keep content
 		{} as never,
 	);
 	assert.equal(ui.subagentPanel("session-a"), null);
+	ui.dispose();
+});
+
+test("parses the builtin stop command widget reply", () => {
+	assert.equal(parseSubagentStopWidget(null), null);
+	assert.equal(parseSubagentStopWidget([]), null);
+	assert.equal(
+		parseSubagentStopWidget([
+			`PI_PILO_SUBAGENT_STOP_JSON:{"kind":"wrong","version":1,"requestId":"r","success":true}`,
+		]),
+		null,
+	);
+	const reply = parseSubagentStopWidget([
+		`PI_PILO_SUBAGENT_STOP_JSON:${JSON.stringify({
+			kind: SUBAGENT_STOP_WIDGET_KEY,
+			version: 1,
+			requestId: "req-1",
+			success: false,
+			error: { code: "invalid_state", message: "Child is complete." },
+		})}`,
+	]);
+	assert.equal(reply?.requestId, "req-1");
+	assert.equal(reply?.success, false);
+	assert.equal(reply?.error?.code, "invalid_state");
+});
+
+test("ChatExtensionUi probes pilo-subagent-stop and correlates stop replies", async () => {
+	const sent: { sessionKey: string; command: Record<string, unknown> }[] = [];
+	const toasts: { variant: string; title: string; description?: string }[] = [];
+	const ui = new ChatExtensionUi(
+		{
+			sendChatCommand: async (sessionKey, command) => {
+				sent.push({ sessionKey, command });
+			},
+		},
+		{
+			show: (toast: {
+				variant: string;
+				title: string;
+				description?: string;
+			}) => {
+				toasts.push(toast);
+				return 1;
+			},
+		} as AppToasts,
+		{ subagentInspectTimeoutMs: 50 },
+	);
+	const probe = ui.ensureSubagentStopAvailable("session-a", 1);
+	assert.equal(ui.subagentStopSupport("session-a", 1), null);
+	assert.equal(sent.length, 1);
+	assert.equal(sent[0]?.command.type, "get_commands");
+	const probeId = sent[0]?.command.id;
+	assert.equal(typeof probeId, "string");
+	ui.receive(
+		{
+			type: "rpc_message",
+			sequence: 1,
+			sessionKey: "session-a",
+			projectId: "p1",
+			generation: 1,
+			message: {
+				type: "response",
+				command: "get_commands",
+				id: probeId,
+				success: true,
+				data: {
+					commands: [{ name: "pilo-subagent-stop", source: "extension" }],
+				},
+			},
+		},
+		{} as never,
+	);
+	assert.equal(await probe, true);
+	assert.equal(ui.subagentStopSupport("session-a", 1), true);
+
+	const stopping = ui.stopSubagent("session-a", 1, "run-1", "child-1");
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(sent.length, 2);
+	const command = sent[1]?.command;
+	assert.equal(command?.type, "prompt");
+	const requestId = command?.id;
+	assert.equal(typeof requestId, "string");
+	assert.equal(
+		command?.message,
+		`/pilo-subagent-stop ${requestId} run-1 child-1`,
+	);
+	ui.receive(
+		{
+			type: "rpc_message",
+			sequence: 2,
+			sessionKey: "session-a",
+			projectId: "p1",
+			generation: 1,
+			message: {
+				type: "response",
+				command: "prompt",
+				id: requestId,
+				success: true,
+				data: { disposition: "handled" },
+			},
+		},
+		{} as never,
+	);
+	ui.receive(
+		widgetEvent({
+			sequence: 3,
+			widgetKey: SUBAGENT_STOP_WIDGET_KEY,
+			widgetLines: [
+				`PI_PILO_SUBAGENT_STOP_JSON:${JSON.stringify({
+					kind: SUBAGENT_STOP_WIDGET_KEY,
+					version: 1,
+					requestId,
+					success: true,
+					message: "Stop requested for async run run-1.",
+				})}`,
+			],
+		}),
+		{} as never,
+	);
+	assert.equal(await stopping, true);
+	assert.equal(toasts.at(-1)?.variant, "info");
+	assert.equal(
+		toasts.at(-1)?.description,
+		"Stop requested for async run run-1.",
+	);
+	ui.dispose();
+});
+
+test("ChatExtensionUi hides stopping when the Host lacks pilo-subagent-stop", async () => {
+	const sent: { sessionKey: string; command: Record<string, unknown> }[] = [];
+	const toasts: { variant: string; title: string; description?: string }[] = [];
+	const ui = new ChatExtensionUi(
+		{
+			sendChatCommand: async (sessionKey, command) => {
+				sent.push({ sessionKey, command });
+			},
+		},
+		{
+			show: (toast: {
+				variant: string;
+				title: string;
+				description?: string;
+			}) => {
+				toasts.push(toast);
+				return 1;
+			},
+		} as AppToasts,
+	);
+	const probe = ui.ensureSubagentStopAvailable("session-a", 2);
+	const probeId = sent[0]?.command.id;
+	ui.receive(
+		{
+			type: "rpc_message",
+			sequence: 1,
+			sessionKey: "session-a",
+			projectId: "p1",
+			generation: 2,
+			message: {
+				type: "response",
+				command: "get_commands",
+				id: probeId,
+				success: true,
+				data: { commands: [{ name: "subagent-cost", source: "extension" }] },
+			},
+		},
+		{} as never,
+	);
+	assert.equal(await probe, false);
+	assert.equal(ui.subagentStopSupport("session-a", 2), false);
+	assert.equal(await ui.stopSubagent("session-a", 2, "run-1"), false);
+	assert.equal(sent.length, 1);
+	assert.equal(toasts.at(-1)?.variant, "error");
 	ui.dispose();
 });

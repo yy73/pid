@@ -12,6 +12,7 @@ export const PILO_MARKERS = {
 	NEXT_PROMPT_READY: "pilo.next-prompt.ready.v1",
 	MODEL_CATALOG: "pilo.model-catalog.v1",
 	MODEL_CATALOG_ERROR: "pilo.model-catalog-error.v1",
+	SUBAGENT_STOP: "pilo.subagent-stop.v1",
 } as const;
 
 export type PiloMarker = (typeof PILO_MARKERS)[keyof typeof PILO_MARKERS];

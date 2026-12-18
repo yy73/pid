@@ -8,6 +8,7 @@
  */
 
 import type { ChatMessage } from "@shared/chat/conversation-types";
+import { PILO_MARKERS } from "@shared/pilo-markers";
 
 export const SUBAGENT_ASYNC_WIDGET_KEY = "subagent-async";
 export const SUBAGENT_ASYNC_WIDGET_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
@@ -15,6 +16,10 @@ export const SUBAGENT_INSPECT_WIDGET_KEY = "subagent-inspect";
 export const SUBAGENT_INSPECT_WIDGET_PREFIX = "PI_SUBAGENT_INSPECT_JSON:";
 /** Request IDs must match pi-subagents' `[A-Za-z0-9_-]{1,64}` argument pattern. */
 export const SUBAGENT_INSPECT_REQUEST_ID_PREFIX = "pilo-subagent-inspect-";
+export const SUBAGENT_STOP_COMMAND = "pilo-subagent-stop";
+export const SUBAGENT_STOP_WIDGET_KEY = PILO_MARKERS.SUBAGENT_STOP;
+export const SUBAGENT_STOP_WIDGET_PREFIX = "PI_PILO_SUBAGENT_STOP_JSON:";
+export const SUBAGENT_STOP_REQUEST_ID_PREFIX = "pilo-subagent-stop-";
 
 const SNAPSHOT_KIND = "pi-subagents.async-status-snapshot";
 const SNAPSHOT_VERSION = 1;
@@ -102,6 +107,13 @@ export interface SubagentInspectReply {
 		messages?: number;
 		finalOutput?: boolean;
 	};
+	error?: { code?: string; message?: string };
+}
+
+export interface SubagentStopReply {
+	requestId: string;
+	success: boolean;
+	message?: string;
 	error?: { code?: string; message?: string };
 }
 
@@ -605,4 +617,45 @@ export function splitSubagentLogChunks(text: string): string[] {
 	}
 	if (chunks.length > 1 && chunks[chunks.length - 1] === "") chunks.pop();
 	return chunks;
+}
+
+/** Reads Pilo's builtin stop command reply; its retraction returns null. */
+export function parseSubagentStopWidget(
+	lines: readonly string[] | null | undefined,
+): SubagentStopReply | null {
+	if (!lines || lines.length === 0) return null;
+	const line = lines.find((item) =>
+		item.startsWith(SUBAGENT_STOP_WIDGET_PREFIX),
+	);
+	if (!line) return null;
+	let raw: unknown;
+	try {
+		raw = JSON.parse(line.slice(SUBAGENT_STOP_WIDGET_PREFIX.length));
+	} catch {
+		return null;
+	}
+	if (
+		!isRecord(raw) ||
+		raw.kind !== SUBAGENT_STOP_WIDGET_KEY ||
+		raw.version !== 1 ||
+		typeof raw.requestId !== "string" ||
+		typeof raw.success !== "boolean"
+	) {
+		return null;
+	}
+	const reply: SubagentStopReply = {
+		requestId: raw.requestId,
+		success: raw.success,
+	};
+	const message = nonEmptyText(raw.message);
+	if (message) reply.message = message;
+	if (isRecord(raw.error)) {
+		const error: { code?: string; message?: string } = {};
+		const code = nonEmptyText(raw.error.code);
+		if (code) error.code = code;
+		const errorMessage = nonEmptyText(raw.error.message);
+		if (errorMessage) error.message = errorMessage;
+		if (Object.keys(error).length > 0) reply.error = error;
+	}
+	return reply;
 }

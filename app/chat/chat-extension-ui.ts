@@ -20,9 +20,13 @@ import {
 	SUBAGENT_ASYNC_WIDGET_KEY,
 	SUBAGENT_INSPECT_REQUEST_ID_PREFIX,
 	SUBAGENT_INSPECT_WIDGET_KEY,
+	SUBAGENT_STOP_COMMAND,
+	SUBAGENT_STOP_REQUEST_ID_PREFIX,
+	SUBAGENT_STOP_WIDGET_KEY,
 	isSubagentActiveState,
 	parseSubagentAsyncWidget,
 	parseSubagentInspectWidget,
+	parseSubagentStopWidget,
 	type SubagentInspectReply,
 	type SubagentSnapshotView,
 	type SubagentTarget,
@@ -81,6 +85,26 @@ type PendingSubagentInspect = {
 	timer: ReturnType<typeof setTimeout>;
 };
 
+type PendingSubagentStop = {
+	requestId: string;
+	sessionKey: string;
+	timer: ReturnType<typeof setTimeout>;
+	resolve: (result: SubagentStopResult) => void;
+};
+
+type PendingSubagentStopProbe = {
+	probeId: string;
+	sessionKey: string;
+	generation: number;
+	timer: ReturnType<typeof setTimeout>;
+	resolve: (available: boolean) => void;
+};
+
+export interface SubagentStopResult {
+	success: boolean;
+	message: string;
+}
+
 export interface ChatExtensionUiOptions {
 	showPluginNotifications?: () => boolean;
 	subagentInspectTimeoutMs?: number;
@@ -103,6 +127,15 @@ export class ChatExtensionUi {
 	>(new Map());
 	private readonly subagentPending = new Map<string, PendingSubagentInspect>();
 	private readonly subagentRequestByTarget = new Map<string, string>();
+	private readonly subagentStopSupportMap = signal<
+		ReadonlyMap<string, boolean>
+	>(new Map());
+	private readonly subagentStopProbes = new Map<
+		string,
+		PendingSubagentStopProbe
+	>();
+	private readonly subagentStopProbeByKey = new Map<string, Promise<boolean>>();
+	private readonly subagentStopPending = new Map<string, PendingSubagentStop>();
 	private readonly subagentInspectTimeoutMs: number;
 	private readonly client: Pick<HostClient, "sendChatCommand">;
 	private readonly toasts: AppToasts;
@@ -243,6 +276,124 @@ export class ChatExtensionUi {
 		return requestId;
 	}
 
+	/** Known stop-command support for a session generation; null while probing. */
+	subagentStopSupport(
+		sessionKey: string | undefined,
+		generation: number,
+	): boolean | null {
+		if (!sessionKey) return null;
+		return (
+			this.subagentStopSupportMap().get(`${sessionKey}\0${generation}`) ?? null
+		);
+	}
+
+	/** Checks once per session generation whether the Host has pilo-subagent-stop. */
+	ensureSubagentStopAvailable(
+		sessionKey: string,
+		generation: number,
+	): Promise<boolean> {
+		if (this.disposed) return Promise.resolve(false);
+		const key = `${sessionKey}\0${generation}`;
+		const known = this.subagentStopSupportMap().get(key);
+		if (known !== undefined) return Promise.resolve(known);
+		const pending = this.subagentStopProbeByKey.get(key);
+		if (pending) return pending;
+		const probeId = newSubagentStopProbeId();
+		const promise = new Promise<boolean>((resolve) => {
+			const timer = setTimeout(() => {
+				if (!this.subagentStopProbes.has(probeId)) return;
+				this.finishSubagentStopProbe(probeId, key, false, false);
+			}, 5000);
+			this.subagentStopProbes.set(probeId, {
+				probeId,
+				sessionKey,
+				generation,
+				timer,
+				resolve,
+			});
+			void this.client
+				.sendChatCommand(sessionKey, { type: "get_commands", id: probeId })
+				.catch(() => {
+					this.finishSubagentStopProbe(probeId, key, false, false);
+				});
+		});
+		this.subagentStopProbeByKey.set(key, promise);
+		return promise;
+	}
+
+	/** Stops a whole async run or one of its children through pi-subagents' RPC bus. */
+	async stopSubagent(
+		sessionKey: string,
+		generation: number,
+		runId: string,
+		childId?: string,
+	): Promise<boolean> {
+		if (this.disposed) return false;
+		const available = await this.ensureSubagentStopAvailable(
+			sessionKey,
+			generation,
+		);
+		if (!available) {
+			this.toasts.show({
+				variant: "error",
+				title: t("chat.subagentStopFailed"),
+				description: t("chat.subagentStopUnavailable"),
+			});
+			return false;
+		}
+		const target = [runId, ...(childId !== undefined ? [childId] : [])];
+		if (target.some((arg) => !/^\S{1,256}$/.test(arg))) {
+			this.toasts.show({
+				variant: "error",
+				title: t("chat.subagentStopFailed"),
+				description: t("chat.subagentInvalidTarget"),
+			});
+			return false;
+		}
+		const requestId = newSubagentStopRequestId();
+		const result = await new Promise<SubagentStopResult>((resolve) => {
+			const timer = setTimeout(() => {
+				this.finishSubagentStop(requestId, {
+					success: false,
+					message: t("chat.subagentStopTimeout"),
+				});
+			}, 10_000);
+			this.subagentStopPending.set(requestId, {
+				requestId,
+				sessionKey,
+				timer,
+				resolve,
+			});
+			const message = `/${SUBAGENT_STOP_COMMAND} ${requestId} ${target.join(" ")}`;
+			void this.client
+				.sendChatCommand(sessionKey, {
+					type: "prompt",
+					id: requestId,
+					message,
+				})
+				.catch((error: unknown) => {
+					this.finishSubagentStop(requestId, {
+						success: false,
+						message: userErrorMessage(error),
+					});
+				});
+		});
+		this.toasts.show(
+			result.success
+				? {
+						variant: "info",
+						title: t("chat.subagentStopRequested"),
+						description: result.message,
+					}
+				: {
+						variant: "error",
+						title: t("chat.subagentStopFailed"),
+						description: result.message,
+					},
+		);
+		return result.success;
+	}
+
 	dialog(sessionKey: string | undefined) {
 		return this.pending()
 			.filter((dialog) => dialog.target.sessionKey === sessionKey)
@@ -298,6 +449,7 @@ export class ChatExtensionUi {
 		}
 		if (event.type === "rpc_message") {
 			this.receiveSubagentRpcMessage(event.sessionKey, event.message);
+			this.receiveSubagentControlRpc(event.sessionKey, event.message);
 			const { message } = event;
 			if (
 				typeof message === "object" &&
@@ -405,6 +557,21 @@ export class ChatExtensionUi {
 		}
 		this.subagentPending.clear();
 		this.subagentRequestByTarget.clear();
+		for (const probe of this.subagentStopProbes.values()) {
+			clearTimeout(probe.timer);
+			probe.resolve(false);
+		}
+		this.subagentStopProbes.clear();
+		this.subagentStopProbeByKey.clear();
+		for (const pending of this.subagentStopPending.values()) {
+			clearTimeout(pending.timer);
+			pending.resolve({
+				success: false,
+				message: t("chat.subagentStopFailed"),
+			});
+		}
+		this.subagentStopPending.clear();
+		this.subagentStopSupportMap.set(new Map());
 		this.subagentSnapshots.set(new Map());
 		this.subagentInspects.set(new Map());
 		this.subagentSelected.set(null);
@@ -499,6 +666,20 @@ export class ChatExtensionUi {
 			});
 			return;
 		}
+		if (event.widgetKey === SUBAGENT_STOP_WIDGET_KEY) {
+			const reply = parseSubagentStopWidget(event.widgetLines);
+			if (!reply) return;
+			const message = reply.success
+				? (reply.message ?? t("chat.subagentStopRequested"))
+				: (reply.error?.message ??
+					reply.error?.code ??
+					t("chat.subagentStopFailed"));
+			this.finishSubagentStop(reply.requestId, {
+				success: reply.success,
+				message,
+			});
+			return;
+		}
 		if (event.widgetKey !== SUBAGENT_INSPECT_WIDGET_KEY) return;
 		const reply = parseSubagentInspectWidget(event.widgetLines);
 		if (!reply) return;
@@ -558,6 +739,33 @@ export class ChatExtensionUi {
 		if (this.subagentSelected()?.sessionKey === sessionKey) {
 			this.subagentSelected.set(null);
 		}
+		for (const [probeId, probe] of this.subagentStopProbes) {
+			if (probe.sessionKey !== sessionKey) continue;
+			clearTimeout(probe.timer);
+			this.subagentStopProbes.delete(probeId);
+			this.subagentStopProbeByKey.delete(
+				`${probe.sessionKey}\0${probe.generation}`,
+			);
+			probe.resolve(false);
+		}
+		for (const [requestId, pending] of this.subagentStopPending) {
+			if (pending.sessionKey !== sessionKey) continue;
+			clearTimeout(pending.timer);
+			this.subagentStopPending.delete(requestId);
+			pending.resolve({
+				success: false,
+				message: t("chat.subagentStopFailed"),
+			});
+		}
+		const supportPrefix = `${sessionKey}\0`;
+		const support = this.subagentStopSupportMap();
+		if ([...support.keys()].some((key) => key.startsWith(supportPrefix))) {
+			const next = new Map(support);
+			for (const key of next.keys()) {
+				if (key.startsWith(supportPrefix)) next.delete(key);
+			}
+			this.subagentStopSupportMap.set(next);
+		}
 		if (this.subagentSnapshots().has(sessionKey)) {
 			this.setSubagentSnapshot(sessionKey, null);
 		}
@@ -597,6 +805,79 @@ export class ChatExtensionUi {
 		this.subagentRequestByTarget.delete(slot);
 	}
 
+	private receiveSubagentControlRpc(sessionKey: string, raw: unknown) {
+		const message = asRecord(raw);
+		if (
+			!message ||
+			message.type !== "response" ||
+			typeof message.id !== "string"
+		) {
+			return;
+		}
+		if (message.command === "get_commands") {
+			const probe = this.subagentStopProbes.get(message.id);
+			if (!probe || probe.sessionKey !== sessionKey) return;
+			const data = asRecord(message.data);
+			const commands = data?.commands;
+			const available =
+				message.success !== false &&
+				Array.isArray(commands) &&
+				commands.some((command) => {
+					const entry = asRecord(command);
+					return (
+						entry?.name === SUBAGENT_STOP_COMMAND &&
+						entry.source === "extension"
+					);
+				});
+			this.finishSubagentStopProbe(
+				message.id,
+				`${probe.sessionKey}\0${probe.generation}`,
+				available,
+				true,
+			);
+			return;
+		}
+		if (message.command !== "prompt") return;
+		const pending = this.subagentStopPending.get(message.id);
+		if (!pending || pending.sessionKey !== sessionKey) return;
+		const data = asRecord(message.data);
+		const handled =
+			message.success !== false && data?.disposition === "handled";
+		if (handled) return;
+		const error =
+			typeof message.error === "string" && message.error
+				? message.error
+				: t("chat.subagentStopFailed");
+		this.finishSubagentStop(message.id, { success: false, message: error });
+	}
+
+	private finishSubagentStopProbe(
+		probeId: string,
+		key: string,
+		available: boolean,
+		cache: boolean,
+	) {
+		const probe = this.subagentStopProbes.get(probeId);
+		if (!probe) return;
+		clearTimeout(probe.timer);
+		this.subagentStopProbes.delete(probeId);
+		this.subagentStopProbeByKey.delete(key);
+		if (cache) {
+			const next = new Map(this.subagentStopSupportMap());
+			next.set(key, available);
+			this.subagentStopSupportMap.set(next);
+		}
+		probe.resolve(available);
+	}
+
+	private finishSubagentStop(requestId: string, result: SubagentStopResult) {
+		const pending = this.subagentStopPending.get(requestId);
+		if (!pending) return;
+		clearTimeout(pending.timer);
+		this.subagentStopPending.delete(requestId);
+		pending.resolve(result);
+	}
+
 	private failSubagentInspect(requestId: string, message: string) {
 		const pending = this.subagentPending.get(requestId);
 		if (!pending) return;
@@ -623,6 +904,14 @@ function subagentInspectSlot(sessionKey: string, key: string) {
 
 function newSubagentInspectRequestId() {
 	return `${SUBAGENT_INSPECT_REQUEST_ID_PREFIX}${crypto.randomUUID().replaceAll("-", "")}`;
+}
+
+function newSubagentStopRequestId() {
+	return `${SUBAGENT_STOP_REQUEST_ID_PREFIX}${crypto.randomUUID().replaceAll("-", "")}`;
+}
+
+function newSubagentStopProbeId() {
+	return `${SUBAGENT_STOP_REQUEST_ID_PREFIX}probe-${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

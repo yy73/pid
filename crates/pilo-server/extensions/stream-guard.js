@@ -1,4 +1,5 @@
 import { PILO_MARKERS } from "./markers.js";
+import { registerSubagentStopCommand } from "./subagent-stop.js";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 const PROGRESS_TIMEOUT_MS = 180_000;
@@ -14,6 +15,7 @@ function clearTimer(current) {
 }
 
 export default function (pi) {
+	registerSubagentStopCommand(pi);
 	const configured = Number(process.env.PILO_MODEL_STREAM_IDLE_TIMEOUT_MS);
 	const idleTimeoutMs =
 		Number.isSafeInteger(configured) &&

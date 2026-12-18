@@ -1,5 +1,6 @@
 import {
 	type Accessor,
+	cleanup,
 	computed,
 	effect,
 	Scroll,
@@ -102,12 +103,61 @@ function SubagentPanelBody(props: {
 			target.childId,
 			{ quiet },
 		);
+	const stopSupport = () =>
+		props.ui.subagentStopSupport(target.sessionKey, target.generation);
+	const stopActive = computed(() => {
+		const current = currentNode();
+		const state = current?.node.state ?? target.state;
+		return isSubagentActiveState(state);
+	});
+	const confirmingStop = signal(false);
+	const stopping = signal(false);
+	let confirmTimer: ReturnType<typeof setTimeout> | undefined;
+	let stopResetTimer: ReturnType<typeof setTimeout> | undefined;
+	cleanup(() => {
+		clearTimeout(confirmTimer);
+		clearTimeout(stopResetTimer);
+	});
+
+	effect(() => {
+		if (stopActive()) return;
+		untracked(() => stopping.set(false));
+	});
 
 	effect(() => {
 		untracked(() => {
 			requestInspect(false);
+			void props.ui.ensureSubagentStopAvailable(
+				target.sessionKey,
+				target.generation,
+			);
 		});
 	});
+
+	const handleStop = async () => {
+		if (stopping() || !stopActive()) return;
+		if (!confirmingStop()) {
+			confirmingStop.set(true);
+			clearTimeout(confirmTimer);
+			confirmTimer = setTimeout(() => confirmingStop.set(false), 3000);
+			return;
+		}
+		clearTimeout(confirmTimer);
+		confirmingStop.set(false);
+		stopping.set(true);
+		const accepted = await props.ui.stopSubagent(
+			target.sessionKey,
+			target.generation,
+			target.runId,
+			target.childId,
+		);
+		if (!accepted) {
+			stopping.set(false);
+			return;
+		}
+		clearTimeout(stopResetTimer);
+		stopResetTimer = setTimeout(() => stopping.set(false), 12_000);
+	};
 
 	// While the full log is unavailable, keep the inspect fallback fresh.
 	effect(() => {
@@ -264,6 +314,27 @@ function SubagentPanelBody(props: {
 						}}
 					</Text>
 				</View>
+				{() => {
+					if (stopSupport() !== true) return null;
+					if (!stopActive() && !stopping()) return null;
+					const label = stopping()
+						? t("chat.subagentStopping")
+						: confirmingStop()
+							? t("chat.subagentStopConfirm")
+							: t("chat.subagentStop");
+					return (
+						<Button
+							testID="chat-subagent-stop"
+							variant={confirmingStop() ? "destructive" : "outline"}
+							size="sm"
+							class="shrink-0"
+							disabled={stopping() || !stopActive()}
+							onPress={() => void handleStop()}
+						>
+							<Text class="font-sans text-xs">{label}</Text>
+						</Button>
+					);
+				}}
 				<Button
 					testID="chat-subagent-panel-close"
 					variant="ghost"

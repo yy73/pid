@@ -7,4 +7,5 @@ export const PILO_MARKERS = Object.freeze({
 	NEXT_PROMPT_READY: "pilo.next-prompt.ready.v1",
 	MODEL_CATALOG: "pilo.model-catalog.v1",
 	MODEL_CATALOG_ERROR: "pilo.model-catalog-error.v1",
+	SUBAGENT_STOP: "pilo.subagent-stop.v1",
 });
