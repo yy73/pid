@@ -535,7 +535,7 @@ function catalogStub(commands: PiCommand[] | null, loaded = true) {
 	};
 }
 
-test("commands read from project catalog without starting Pi, then merge live extension commands once running", async () => {
+test("commands read from project catalog without starting Pi, then live commands once running", async () => {
 	let initialized = false;
 	const { client, sent, started } = fakeClient({
 		chatState: async () =>
@@ -608,14 +608,76 @@ test("commands read from project catalog without starting Pi, then merge live ex
 	expect(started).toHaveLength(0);
 	expect(sent).toHaveLength(0);
 
-	// Once Pi is running, loadCommands merges extension commands and filters reserved ones.
+	// Once Pi is running, its live commands replace the project catalog and filter reserved ones.
 	initialized = true;
 	await store.loadCommands();
 	expect(sent.map((entry) => entry.command.type)).toEqual(["get_commands"]);
 	expect(store.commands().map((item) => item.value)).toEqual([
 		"/skill:review",
-		"/plan",
 		"/deploy",
+	]);
+});
+
+test("loadCommands refreshes live commands so a deleted skill disappears, and drops them when Pi stops", async () => {
+	let running = true;
+	let live = [
+		piCommand("skill:review", "skill", "Review diff"),
+		piCommand("deploy", "extension", "Deploy service"),
+	];
+	const { client } = fakeClient({
+		chatState: async () =>
+			running
+				? ({
+						...chatState("sa"),
+						snapshot: { state: "running" },
+					} as never)
+				: null,
+	});
+	const { client: runtime } = scriptedClient({
+		onCommand: (_sessionKey, command) => {
+			if (command.type === "get_commands") {
+				return { data: { commands: live } };
+			}
+			return { success: true };
+		},
+	});
+	const liveClient: ComposerClient = {
+		...client,
+		sendChatCommand: runtime.sendChatCommand,
+		connectEvents: runtime.connectEvents,
+	};
+	const { catalog } = catalogStub([
+		piCommand("skill:review", "skill", "Review diff"),
+		piCommand("plan", "prompt"),
+	]);
+	const app = {
+		...createAppState(),
+		projects: [{ id: "p1", name: "Project" }],
+	} as AppState;
+	const store = new ComposerStore({
+		client: liveClient,
+		app: () => app,
+		catalog,
+	});
+	store.setTarget(targetA);
+
+	await store.loadCommands();
+	expect(store.commands().map((item) => item.value)).toEqual([
+		"/skill:review",
+		"/deploy",
+	]);
+
+	// Pi reloaded its commands after the skill was deleted.
+	live = [piCommand("deploy", "extension", "Deploy service")];
+	await store.loadCommands();
+	expect(store.commands().map((item) => item.value)).toEqual(["/deploy"]);
+
+	// A stopped Pi leaves no live commands; the project catalog shows meanwhile.
+	running = false;
+	await store.loadCommands();
+	expect(store.commands().map((item) => item.value)).toEqual([
+		"/skill:review",
+		"/plan",
 	]);
 });
 

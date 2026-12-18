@@ -16,8 +16,9 @@ type CommandCatalogClient = Pick<HostClient, "chatState"> & {
 };
 
 /**
- * `/` command suggestions: the project catalog merged with commands a running
- * Pi reports for the open session (including user extension commands).
+ * `/` command suggestions: the commands a running Pi reports for the open
+ * session (including user extension commands), or the project catalog while
+ * Pi is stopped.
  */
 export class ComposerCommandCatalog {
 	private readonly sessionCommandsSignal = signal<{
@@ -61,12 +62,18 @@ export class ComposerCommandCatalog {
 	}
 
 	merged(): PiCommand[] {
-		return mergePiCommands(this.catalogCommands(), this.sessionCommands());
+		// A running Pi's `get_commands` lists every extension, prompt and skill
+		// the process loaded, so it is authoritative: the project catalog snapshot
+		// can be old enough to still name a skill that was deleted since.
+		const session = this.sessionCommands();
+		return mergePiCommands(session ?? this.catalogCommands());
 	}
 
 	/**
-	 * Refreshes cached project commands if missing, and merges live session
-	 * commands (including user extension commands) only when Pi is already running.
+	 * Refreshes cached project commands if missing, and reads live session
+	 * commands (including user extension commands) only when Pi is already
+	 * running. A stopped Pi's cached commands are dropped: the next process
+	 * loads skills and extensions afresh.
 	 */
 	async load() {
 		const target = this.deps.target();
@@ -83,7 +90,6 @@ export class ComposerCommandCatalog {
 		}
 		if (
 			this.deps.readOnly() ||
-			this.sessionCommandsSignal()?.sessionKey === target.sessionKey ||
 			this.sessionCommandsInFlight === target.sessionKey
 		) {
 			return;
@@ -99,7 +105,10 @@ export class ComposerCommandCatalog {
 				return;
 			}
 			// Passive `/` completion must never start a stopped Pi process.
-			if (!chatRuntimeAcceptsCommands(chat)) return;
+			if (!chatRuntimeAcceptsCommands(chat)) {
+				this.sessionCommandsSignal.set(null);
+				return;
+			}
 			const reply = await requestPiRpc<{ commands: PiCommand[] }>(
 				this.deps.client,
 				target.sessionKey,

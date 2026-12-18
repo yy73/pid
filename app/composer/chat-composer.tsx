@@ -239,6 +239,8 @@ export function ChatComposer(props: ChatComposerProps) {
 			previous?.docRange.to === next?.docRange.to,
 	});
 	const hasQuery = computed(() => query() !== null);
+	// 只在 `/` 菜单出现时变化，不随后续键入抖动。
+	const queryTrigger = computed(() => query()?.trigger ?? null);
 	const dismissedQuery = linkedSignal<string | null>(() => {
 		hasQuery();
 		return null;
@@ -379,9 +381,9 @@ export function ChatComposer(props: ChatComposerProps) {
 		cleanup(() => clearTimeout(timer));
 	});
 
-	// `/` asks the chat for its commands once.
+	// `/` asks the chat for its commands once per menu opening.
 	effect(() => {
-		if (query()?.trigger === "/" && store.target()) void store.loadCommands();
+		if (queryTrigger() === "/" && store.target()) void store.loadCommands();
 	});
 
 	const pick = (suggestion: ComposerSuggestion | undefined) => {
